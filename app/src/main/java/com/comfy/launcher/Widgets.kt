@@ -204,6 +204,8 @@ class PagesAdapter(private val pages: MutableList<View>) : RecyclerView.Adapter<
         pages.add(v)
         notifyItemInserted(pages.size - 1)
     }
+
+    fun viewAt(i: Int): View? = pages.getOrNull(i)
 }
 
 /** Hình dạng biểu tượng giống Nova Launcher. */

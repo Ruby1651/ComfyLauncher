@@ -1750,6 +1750,7 @@ class MainActivity : Activity() {
             val p = addPageView()
             if (p >= 0) pager.setCurrentItem(homeStart + p, true)
         }, lp())
+        bar.addView(overviewButton("sort", "Sắp xếp") { exitOverview(); reorderPages() }, lp())
         bar.addView(overviewButton("trash", "Xóa trang") { confirmDeletePage(currentPage()) }, lp())
         bar.visibility = View.GONE
         return bar
@@ -1929,6 +1930,164 @@ class MainActivity : Activity() {
         bindApps()
         root.post { enterOverview() }
         toast("Đã đổi thứ tự trang")
+    }
+
+    /** Ảnh thu nhỏ của một trang màn hình chính. */
+    private fun pageThumb(i: Int, w: Int, h: Int): Bitmap? {
+        val v = pagesAdapter.viewAt(homeStart + i) ?: return null
+        val pw = if (pager.width > 0) pager.width else root.width
+        val ph = if (pager.height > 0) pager.height else root.height
+        if (pw <= 0 || ph <= 0) return null
+        return try {
+            if (v.width != pw || v.height != ph) {
+                v.measure(View.MeasureSpec.makeMeasureSpec(pw, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(ph, View.MeasureSpec.EXACTLY))
+                v.layout(0, 0, pw, ph)
+            }
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.scale(w / pw.toFloat(), h / ph.toFloat())
+            v.draw(c)
+            bmp
+        } catch (e: Exception) { null }
+    }
+
+    /** Sắp xếp các trang: nhấn giữ một trang rồi kéo sang trái/phải; chạm vào trang để đặt làm trang chính. */
+    private fun reorderPages() {
+        val n = model.pageCount()
+        if (n < 2) { toast("Chỉ có 1 trang — thêm trang trong chế độ tổng quan"); return }
+        dismissPopup()
+        val order = (0 until n).toMutableList()
+        var home = prefs.homePage.coerceIn(0, n - 1)
+        val tw = (root.width * 0.34f).toInt()
+        val th = (tw * (if (pager.height > 0) pager.height.toFloat() / pager.width else 1.9f)).toInt()
+        val thumbs = (0 until n).map { pageThumb(it, tw, th) }
+
+        val scrim = FrameLayout(this)
+        scrim.setBackgroundColor(0xF0101114.toInt())
+        scrim.isClickable = true
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.gravity = Gravity.CENTER_HORIZONTAL
+        col.setPadding(0, insetTop + dp(24), 0, insetBottom + dp(24))
+        val title = TextView(this)
+        title.text = "Sắp xếp trang"
+        title.textSize = 20f
+        title.setTextColor(Color.WHITE)
+        col.addView(title)
+        val sub = TextView(this)
+        sub.text = "Nhấn giữ một trang rồi kéo sang trái / phải · chạm để đặt làm trang chính"
+        sub.textSize = 13f
+        sub.setTextColor(Color.WHITE)
+        sub.alpha = 0.6f
+        sub.gravity = Gravity.CENTER
+        sub.setPadding(dp(24), dp(6), dp(24), dp(18))
+        col.addView(sub)
+
+        val rv = RecyclerView(this)
+        rv.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        rv.clipToPadding = false
+        rv.setPadding(dp(24), 0, dp(24), 0)
+        class VH(val box: LinearLayout, val img: ImageView, val label: TextView) : RecyclerView.ViewHolder(box)
+        val adapter = object : RecyclerView.Adapter<VH>() {
+            override fun getItemCount() = order.size
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+                val box = LinearLayout(this@MainActivity)
+                box.orientation = LinearLayout.VERTICAL
+                box.gravity = Gravity.CENTER_HORIZONTAL
+                box.setPadding(dp(8), dp(8), dp(8), dp(8))
+                val img = ImageView(this@MainActivity)
+                img.scaleType = ImageView.ScaleType.FIT_XY
+                img.background = GradientDrawable().apply {
+                    setColor(0x22FFFFFF); setStroke(dp(1), 0x55FFFFFF); cornerRadius = dp(14).toFloat()
+                }
+                img.clipToOutline = true
+                box.addView(img, LinearLayout.LayoutParams(tw, th))
+                val label = TextView(this@MainActivity)
+                label.setTextColor(Color.WHITE)
+                label.textSize = 13f
+                label.gravity = Gravity.CENTER
+                label.setPadding(0, dp(8), 0, 0)
+                box.addView(label, LinearLayout.LayoutParams(tw, WRAP))
+                box.layoutParams = RecyclerView.LayoutParams(WRAP, WRAP)
+                return VH(box, img, label)
+            }
+            override fun onBindViewHolder(h: VH, position: Int) {
+                val old = order[position]
+                h.img.setImageBitmap(thumbs[old])
+                h.label.text = "Trang ${position + 1}" + if (old == home) "  ·  Trang chính" else ""
+                (h.img.background as? GradientDrawable)?.setStroke(dp(if (old == home) 2 else 1), if (old == home) ACCENT else 0x55FFFFFF)
+                h.box.setOnClickListener {
+                    home = old
+                    notifyDataSetChanged()
+                }
+            }
+        }
+        rv.adapter = adapter
+        val helper = androidx.recyclerview.widget.ItemTouchHelper(object :
+            androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
+                androidx.recyclerview.widget.ItemTouchHelper.LEFT or androidx.recyclerview.widget.ItemTouchHelper.RIGHT, 0) {
+            override fun onMove(r: RecyclerView, a: RecyclerView.ViewHolder, b: RecyclerView.ViewHolder): Boolean {
+                val from = a.bindingAdapterPosition
+                val to = b.bindingAdapterPosition
+                if (from < 0 || to < 0) return false
+                java.util.Collections.swap(order, from, to)
+                adapter.notifyItemMoved(from, to)
+                haptic(rv)
+                return true
+            }
+            override fun onSwiped(vh: RecyclerView.ViewHolder, dir: Int) {}
+            override fun onSelectedChanged(vh: RecyclerView.ViewHolder?, state: Int) {
+                super.onSelectedChanged(vh, state)
+                vh?.itemView?.animate()?.scaleX(1.06f)?.scaleY(1.06f)?.alpha(0.9f)?.setDuration(120)?.start()
+            }
+            override fun clearView(r: RecyclerView, vh: RecyclerView.ViewHolder) {
+                super.clearView(r, vh)
+                vh.itemView.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(120).start()
+                adapter.notifyDataSetChanged()
+            }
+        })
+        helper.attachToRecyclerView(rv)
+        col.addView(rv, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        val btns = LinearLayout(this)
+        btns.orientation = LinearLayout.HORIZONTAL
+        btns.gravity = Gravity.CENTER
+        btns.setPadding(0, dp(28), 0, 0)
+        fun btn(text: String, primary: Boolean, click: () -> Unit) {
+            val b = TextView(this)
+            b.text = text
+            b.textSize = 15f
+            b.setTextColor(Color.WHITE)
+            b.gravity = Gravity.CENTER
+            b.background = round(if (primary) ACCENT else 0x33FFFFFF, 24)
+            b.setPadding(dp(28), dp(12), dp(28), dp(12))
+            b.setOnClickListener { click() }
+            btns.addView(b, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(dp(8), 0, dp(8), 0) })
+        }
+        btn("Hủy", false) { closeOverlay(scrim) }
+        btn("Xong", true) {
+            closeOverlay(scrim)
+            applyPageOrder(order, home)
+        }
+        col.addView(btns)
+        scrim.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+        overlay.addView(scrim, FrameLayout.LayoutParams(MATCH, MATCH))
+        overlay.visibility = View.VISIBLE
+        popupView = scrim
+        scrim.alpha = 0f
+        scrim.animate().alpha(1f).setDuration(180).start()
+    }
+
+    private fun applyPageOrder(order: List<Int>, home: Int) {
+        val curOld = currentPage()
+        val lists = order.map { model.load(it) }
+        lists.forEachIndexed { i, l -> model.save(i, l) }
+        prefs.homePage = order.indexOf(home).coerceAtLeast(0)
+        val curNew = order.indexOf(curOld).coerceAtLeast(0)
+        buildUi(curNew)
+        bindApps()
+        toast("Đã sắp xếp lại trang")
     }
 
     private fun wallpaperMenu() {
@@ -2592,15 +2751,17 @@ class MainActivity : Activity() {
         if (overlay.childCount == 0) overlay.visibility = View.GONE
     }
 
-    /** Khung chỉnh cỡ widget: kéo 4 cạnh để to/nhỏ, dài/ngắn theo ô; chạm ra ngoài để xong. */
+    /**
+     * Khung chỉnh cỡ widget kiểu Nova / Microsoft: kéo 4 cạnh, widget to nhỏ NGAY theo tay
+     * (bắt dính từng ô), chỉ nở vào ô trống nên app xung quanh không bị xô lệch. Chạm ra ngoài để xong.
+     */
     private fun showResize(id: Int, key: String) {
         dismissPopup()
         closeResize()
         val found = model.findCell(key) ?: return
         val page = found.first
-        val cell = found.second
         val grid = pageGrids.getOrNull(page) ?: return
-        if (grid.width == 0) return
+        if (grid.width == 0 || grid.height == 0) return
         val rl = IntArray(2)
         root.getLocationOnScreen(rl)
         val gl = IntArray(2)
@@ -2609,17 +2770,24 @@ class MainActivity : Activity() {
         val gy = (gl[1] - rl[1]).toFloat()
         val cw = grid.cellW()
         val ch = grid.cellH()
-        val rect = floatArrayOf(gx + cell.c * cw, gy + cell.r * ch, gx + (cell.c + cell.sx) * cw, gy + (cell.r + cell.sy) * ch)
+        // ô hiện tại của widget (cập nhật mỗi khi đổi cỡ)
+        val cur = intArrayOf(found.second.r, found.second.c, found.second.sx, found.second.sy)
+        val rect = FloatArray(4)
+        fun rectFromCur() {
+            rect[0] = gx + cur[1] * cw; rect[1] = gy + cur[0] * ch
+            rect[2] = gx + (cur[1] + cur[2]) * cw; rect[3] = gy + (cur[0] + cur[3]) * ch
+        }
+        rectFromCur()
 
         val scrim = FrameLayout(this)
         scrim.isClickable = true
         scrim.setOnClickListener { closeResize() }
         val frame = View(this)
         frame.background = GradientDrawable().apply {
-            setColor(0x224F8CFF); setStroke(dp(2), ACCENT); cornerRadius = dp(18).toFloat()
+            setColor(0x1A4F8CFF); setStroke(dp(2), ACCENT); cornerRadius = dp(18).toFloat()
         }
         scrim.addView(frame, FrameLayout.LayoutParams(1, 1))
-        val hs = dp(52) // vùng chạm lớn, chấm hiển thị nhỏ ở giữa
+        val hs = dp(56)
         val handles = (0 until 4).map {
             val hv = FrameLayout(this)
             val dotV = View(this)
@@ -2634,15 +2802,19 @@ class MainActivity : Activity() {
         val del = ImageView(this)
         del.setImageDrawable(LineIcon("trash", Color.WHITE))
         del.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xE6202124.toInt()) }
-        del.setPadding(dp(8), dp(8), dp(8), dp(8))
+        del.setPadding(dp(9), dp(9), dp(9), dp(9))
         del.elevation = dp(4).toFloat()
         del.setOnClickListener { closeResize(); removeWidget(id, key) }
-        scrim.addView(del, FrameLayout.LayoutParams(dp(36), dp(36)))
+        scrim.addView(del, FrameLayout.LayoutParams(dp(40), dp(40)))
+        val sizeTag = TextView(this)
+        sizeTag.setTextColor(Color.WHITE)
+        sizeTag.textSize = 12f
+        sizeTag.background = round(0xE6202124.toInt(), 12)
+        sizeTag.setPadding(dp(10), dp(4), dp(10), dp(4))
+        scrim.addView(sizeTag, FrameLayout.LayoutParams(WRAP, WRAP))
 
         fun place() {
-            val w = (rect[2] - rect[0]).toInt()
-            val h = (rect[3] - rect[1]).toInt()
-            frame.layoutParams = FrameLayout.LayoutParams(w, h)
+            frame.layoutParams = FrameLayout.LayoutParams((rect[2] - rect[0]).toInt().coerceAtLeast(1), (rect[3] - rect[1]).toInt().coerceAtLeast(1))
             frame.translationX = rect[0]
             frame.translationY = rect[1]
             val cx = (rect[0] + rect[2]) / 2
@@ -2652,58 +2824,79 @@ class MainActivity : Activity() {
                 handles[i].translationX = pts[i].first - hs / 2f
                 handles[i].translationY = pts[i].second - hs / 2f
             }
-            del.translationX = rect[2] - dp(18)
-            del.translationY = rect[1] - dp(46)
+            del.translationX = (rect[2] - dp(20)).coerceAtMost(root.width - dp(44).toFloat())
+            del.translationY = (rect[1] - dp(52)).coerceAtLeast(insetTop.toFloat())
+            sizeTag.text = "${cur[2]} × ${cur[3]}"
+            sizeTag.translationX = rect[0]
+            sizeTag.translationY = (rect[1] - dp(36)).coerceAtLeast(insetTop.toFloat())
         }
         place()
 
-        val minW = cw * 0.8f
-        val minH = ch * 0.8f
+        /** Áp kích thước mới ngay lập tức nếu vùng ô còn trống. */
+        fun tryApply(r: Int, c: Int, sx: Int, sy: Int): Boolean {
+            if (r == cur[0] && c == cur[1] && sx == cur[2] && sy == cur[3]) return true
+            val l = model.load(page)
+            if (!model.fits(l, r, c, sx, sy, setOf(key))) return false
+            val me = l.firstOrNull { it.key == key } ?: return false
+            me.r = r; me.c = c; me.sx = sx; me.sy = sy
+            model.save(page, l)
+            cur[0] = r; cur[1] = c; cur[2] = sx; cur[3] = sy
+            bindPage(page)
+            try { grid.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } catch (e: Exception) {}
+            return true
+        }
+
         val maxR = gx + prefs.cols * cw
         val maxB = gy + prefs.rows * ch
         handles.forEachIndexed { i, hv ->
-            var sx = 0f
-            var sy = 0f
+            var sx0 = 0f
+            var sy0 = 0f
             val start = FloatArray(4)
-            hv.setOnTouchListener { _, e ->
+            hv.setOnTouchListener { v, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        sx = e.rawX; sy = e.rawY
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        sx0 = e.rawX; sy0 = e.rawY
+                        rectFromCur()
                         System.arraycopy(rect, 0, start, 0, 4)
                         haptic(hv)
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        val dx = e.rawX - sx
-                        val dy = e.rawY - sy
+                        val dx = e.rawX - sx0
+                        val dy = e.rawY - sy0
                         when (i) {
-                            0 -> rect[0] = (start[0] + dx).coerceIn(gx, rect[2] - minW)
-                            1 -> rect[1] = (start[1] + dy).coerceIn(gy, rect[3] - minH)
-                            2 -> rect[2] = (start[2] + dx).coerceIn(rect[0] + minW, maxR)
-                            3 -> rect[3] = (start[3] + dy).coerceIn(rect[1] + minH, maxB)
+                            0 -> rect[0] = (start[0] + dx).coerceIn(gx, maxOf(gx, rect[2] - cw * 0.6f))
+                            1 -> rect[1] = (start[1] + dy).coerceIn(gy, maxOf(gy, rect[3] - ch * 0.6f))
+                            2 -> rect[2] = (start[2] + dx).coerceIn(minOf(maxR, rect[0] + cw * 0.6f), maxR)
+                            3 -> rect[3] = (start[3] + dy).coerceIn(minOf(maxB, rect[1] + ch * 0.6f), maxB)
                         }
+                        // bắt dính ô theo cạnh đang kéo, các cạnh khác giữ nguyên
+                        var r = cur[0]; var c = cur[1]; var w = cur[2]; var h = cur[3]
+                        when (i) {
+                            0 -> { val nc = Math.round((rect[0] - gx) / cw).coerceIn(0, cur[1] + cur[2] - 1); w = cur[1] + cur[2] - nc; c = nc }
+                            1 -> { val nr = Math.round((rect[1] - gy) / ch).coerceIn(0, cur[0] + cur[3] - 1); h = cur[0] + cur[3] - nr; r = nr }
+                            2 -> { val ec = Math.round((rect[2] - gx) / cw).coerceIn(cur[1] + 1, prefs.cols); w = ec - cur[1] }
+                            3 -> { val er = Math.round((rect[3] - gy) / ch).coerceIn(cur[0] + 1, prefs.rows); h = er - cur[0] }
+                        }
+                        val ok = tryApply(r, c, w, h)
+                        grid.highlightColor = if (ok) 0x334F8CFF else 0x55FF4D4F
+                        grid.highlight = Rect(c, r, c + w, r + h)
                         place()
-                        // xem trước vùng ô sẽ chiếm
-                        val c0 = Math.round((rect[0] - gx) / cw).coerceIn(0, prefs.cols - 1)
-                        val c1 = Math.round((rect[2] - gx) / cw).coerceIn(c0 + 1, prefs.cols)
-                        val r0 = Math.round((rect[1] - gy) / ch).coerceIn(0, prefs.rows - 1)
-                        val r1 = Math.round((rect[3] - gy) / ch).coerceIn(r0 + 1, prefs.rows)
-                        val ok = canPush(model.load(page), Cell(r0, c0, c1 - c0, r1 - r0, key), setOf(key))
-                        grid.highlightColor = if (ok) 0x554F8CFF else 0x55FF4D4F
-                        grid.highlight = Rect(c0, r0, c1, r1)
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         grid.highlight = null
-                        val c0 = Math.round((rect[0] - gx) / cw).coerceIn(0, prefs.cols - 1)
-                        val c1 = Math.round((rect[2] - gx) / cw).coerceIn(c0 + 1, prefs.cols)
-                        val r0 = Math.round((rect[1] - gy) / ch).coerceIn(0, prefs.rows - 1)
-                        val r1 = Math.round((rect[3] - gy) / ch).coerceIn(r0 + 1, prefs.rows)
-                        // khớp khung vào đúng ô (mượt), rồi áp dụng
-                        rect[0] = gx + c0 * cw; rect[2] = gx + c1 * cw; rect[1] = gy + r0 * ch; rect[3] = gy + r1 * ch
-                        place()
-                        if (r0 != cell.r || c0 != cell.c || c1 - c0 != cell.sx || r1 - r0 != cell.sy) {
-                            if (placeWithPush(page, key, r0, c0, c1 - c0, r1 - r0)) haptic(hv)
-                            grid.post { main.postDelayed({ showResize(id, key) }, 60) }
+                        // khung trượt mượt về đúng ô của widget
+                        val from = rect.copyOf()
+                        rectFromCur()
+                        val to = rect.copyOf()
+                        val anim = android.animation.ValueAnimator.ofFloat(0f, 1f)
+                        anim.duration = 140
+                        anim.addUpdateListener { va ->
+                            val f = va.animatedValue as Float
+                            for (k in 0 until 4) rect[k] = from[k] + (to[k] - from[k]) * f
+                            place()
                         }
+                        anim.start()
                     }
                 }
                 true
