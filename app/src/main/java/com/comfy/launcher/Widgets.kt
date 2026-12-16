@@ -91,7 +91,7 @@ class GestureFrame(ctx: Context) : FrameLayout(ctx) {
 }
 
 /** Bộ chứa các trang (Tin tức | Màn hình chính) cho ViewPager2. */
-class PagesAdapter(private val pages: List<View>) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+class PagesAdapter(private val pages: MutableList<View>) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     override fun getItemCount() = pages.size
     override fun getItemViewType(position: Int) = position
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -101,6 +101,10 @@ class PagesAdapter(private val pages: List<View>) : RecyclerView.Adapter<Recycle
         return object : RecyclerView.ViewHolder(v) {}
     }
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {}
+    fun add(v: View) {
+        pages.add(v)
+        notifyItemInserted(pages.size - 1)
+    }
 }
 
 /** Hình dạng biểu tượng giống Nova Launcher. */

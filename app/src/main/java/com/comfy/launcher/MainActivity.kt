@@ -5,8 +5,12 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
@@ -36,6 +40,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -63,11 +68,17 @@ import java.net.URLEncoder
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.hypot
 
 private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 private const val ACCENT = 0xFF4F8CFF.toInt()
 private const val REQ_LOC = 7
+private const val MAX_PAGES = 9
+
+/** Thông tin khi đang kéo ứng dụng. */
+class DragInfo(val keys: List<String>, val fromDrawer: Boolean, val sx: Float, val sy: Float)
 
 class MainActivity : Activity() {
 
@@ -89,10 +100,15 @@ class MainActivity : Activity() {
 
     private lateinit var root: FrameLayout
     private lateinit var pager: ViewPager2
-    private var homeIndex = 0
-    private lateinit var homeGrid: RecyclerView
-    private lateinit var homeHint: TextView
+    private lateinit var pagesAdapter: PagesAdapter
+    private var homeStart = 0
+    private val pageGrids = ArrayList<RecyclerView>()
+    private val pageAdapters = ArrayList<AppAdapter>()
+    private var homeHint: TextView? = null
+    private lateinit var dots: LinearLayout
     private lateinit var dock: LinearLayout
+    private lateinit var selectBar: LinearLayout
+    private lateinit var selectCount: TextView
     private lateinit var drawer: GestureFrame
     private lateinit var drawerList: RecyclerView
     private lateinit var search: EditText
@@ -100,13 +116,27 @@ class MainActivity : Activity() {
     private lateinit var sideBar: LinearLayout
     private lateinit var bubble: TextView
     private var letters: List<Pair<String, Int>> = emptyList()
-    private var homeAdapter: AppAdapter? = null
     private var drawerAdapter: AppAdapter? = null
     private var folderDialog: AlertDialog? = null
     private var frequentRow: LinearLayout? = null
     private var todoBox: LinearLayout? = null
     private var weatherText: TextView? = null
     private var airText: TextView? = null
+
+    // chọn nhiều
+    private var selecting = false
+    private val selected = LinkedHashSet<String>()
+
+    // kéo thả
+    private var dragPopup: PopupMenu? = null
+    private var dragMoved = false
+    private var flipDir = 0
+    private var hoverView: View? = null
+    private val flipRunnable = Runnable { flipPage() }
+
+    // tắt màn hình hẹn giờ
+    private var screenOffReceiver: BroadcastReceiver? = null
+    private val restoreRunnable = Runnable { restoreTimeout() }
 
     private val pkgCallback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) = reload()
@@ -121,23 +151,26 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        restoreTimeout()
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        buildUi()
+        buildUi(0)
         try { la.registerCallback(pkgCallback) } catch (e: Exception) {}
         reload()
     }
 
     override fun onResume() {
         super.onResume()
+        restoreTimeout()
         if (prefs.ver != loadedVer) {
-            buildUi()
+            buildUi(currentPage())
             if (iconsVer != iconKey()) reload() else bindApps()
         }
         if (prefs.feed && SystemClock.elapsedRealtime() - weatherAt > 30 * 60 * 1000L) requestWeather(false)
     }
 
     override fun onDestroy() {
+        restoreTimeout()
         try { la.unregisterCallback(pkgCallback) } catch (e: Exception) {}
         io.shutdown()
         super.onDestroy()
@@ -147,16 +180,20 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         if (Intent.ACTION_MAIN == intent.action) {
             folderDialog?.dismiss()
-            if (drawer.visibility == View.VISIBLE) closeDrawer()
-            else pager.setCurrentItem(homeIndex, true)
+            when {
+                selecting -> exitSelect()
+                drawer.visibility == View.VISIBLE -> closeDrawer()
+                else -> pager.setCurrentItem(homeStart, true)
+            }
         }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            selecting -> exitSelect()
             drawer.visibility == View.VISIBLE -> closeDrawer()
-            pager.currentItem != homeIndex -> pager.setCurrentItem(homeIndex, true)
+            pager.currentItem != homeStart -> pager.setCurrentItem(homeStart, true)
         }
     }
 
@@ -175,12 +212,14 @@ class MainActivity : Activity() {
         setColor(color); cornerRadius = dp(r).toFloat()
     }
 
-    private fun ripple(): Drawable? {
+    fun ripple(): Drawable? {
         val a = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
         val d = a.getDrawable(0)
         a.recycle()
         return d
     }
+
+    fun selectedBg(): Drawable = round(0x664F8CFF, 16)
 
     private fun shadow(t: TextView) = t.setShadowLayer(8f, 0f, 2f, 0x99000000.toInt())
 
@@ -229,6 +268,48 @@ class MainActivity : Activity() {
             .setPositiveButton("Lưu") { _, _ -> done(e.text.toString()) }
             .setNegativeButton("Hủy", null)
             .show()
+    }
+
+    // ---------------------------------------------------------------- trang màn hình chính
+
+    private fun pageCount() = prefs.pages.coerceIn(1, MAX_PAGES)
+    private fun pageName(i: Int) = if (i == 0) "home" else "home_$i"
+    private fun pageKeys(i: Int) = prefs.list(pageName(i))
+    private fun setPage(i: Int, l: List<String>) = prefs.setList(pageName(i), l)
+    private fun cap() = prefs.rows * prefs.cols
+    private fun currentPage(): Int = if (::pager.isInitialized) (pager.currentItem - homeStart).coerceAtLeast(0) else 0
+
+    private fun findPage(key: String): Int {
+        for (i in 0 until pageCount()) if (key in pageKeys(i)) return i
+        return -1
+    }
+
+    private fun removeEverywhere(keys: Collection<String>) {
+        for (i in 0 until pageCount()) {
+            val l = pageKeys(i)
+            if (l.removeAll(keys.toSet())) setPage(i, l)
+        }
+    }
+
+    /** Thêm một trang trống mà không vẽ lại toàn bộ (dùng được cả khi đang kéo). */
+    private fun addPage(): Int {
+        val n = pageCount()
+        if (n >= MAX_PAGES) { toast("Tối đa $MAX_PAGES trang"); return -1 }
+        setPage(n, emptyList())
+        prefs.pages = n + 1
+        pagesAdapter.add(buildHomePage(n))
+        buildDots()
+        return n
+    }
+
+    private fun deletePage(i: Int) {
+        val n = pageCount()
+        if (n <= 1) { toast("Cần giữ ít nhất 1 trang"); return }
+        for (j in i until n - 1) setPage(j, pageKeys(j + 1))
+        prefs.sp.edit().remove(pageName(n - 1)).apply()
+        prefs.pages = n - 1
+        buildUi((i - 1).coerceAtLeast(0))
+        bindApps()
     }
 
     // ---------------------------------------------------------------- dữ liệu
@@ -280,7 +361,7 @@ class MainActivity : Activity() {
 
     private fun buildFolders() {
         folderMap.clear()
-        for (k in prefs.list("home")) {
+        for (p in 0 until pageCount()) for (k in pageKeys(p)) {
             if (!k.startsWith("f:")) continue
             val id = k.removePrefix("f:")
             folderMap[k] = AppInfo(prefs.folderName(id), ComponentName(packageName, "folder.$id"),
@@ -310,9 +391,12 @@ class MainActivity : Activity() {
 
     private fun bindApps() {
         buildFolders()
-        homeAdapter?.items = prefs.list("home").mapNotNull { item(it) }.take(prefs.rows * prefs.cols)
-        homeHint.visibility = if (homeAdapter?.items.isNullOrEmpty()) View.VISIBLE else View.GONE
+        for (i in pageAdapters.indices) {
+            pageAdapters[i].items = pageKeys(i).mapNotNull { item(it) }.take(cap())
+        }
+        homeHint?.visibility = if (pageAdapters.firstOrNull()?.items.isNullOrEmpty()) View.VISIBLE else View.GONE
         bindDock()
+        buildDots()
         filterDrawer()
         refreshFrequent()
     }
@@ -320,7 +404,6 @@ class MainActivity : Activity() {
     private fun bindDock() {
         dock.removeAllViews()
         val items = prefs.list("dock").mapNotNull { appMap[it] }.take(prefs.dockMax)
-        dock.visibility = if (items.isEmpty()) View.INVISIBLE else View.VISIBLE
         for (a in items) {
             val (box, img, _) = iconCell(false, Color.WHITE)
             img.setImageDrawable(a.icon)
@@ -330,6 +413,22 @@ class MainActivity : Activity() {
             dock.addView(box, LinearLayout.LayoutParams(0, WRAP, 1f))
         }
         for (i in items.size until prefs.dockMax) dock.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        dock.visibility = if (selecting) View.GONE else if (items.isEmpty()) View.INVISIBLE else View.VISIBLE
+    }
+
+    private fun buildDots() {
+        if (!::dots.isInitialized) return
+        dots.removeAllViews()
+        val n = pageCount()
+        dots.visibility = if (n > 1) View.VISIBLE else View.GONE
+        val cur = pager.currentItem - homeStart
+        for (i in 0 until n) {
+            val d = View(this)
+            d.background = round(if (i == cur) Color.WHITE else 0x66FFFFFF, 4)
+            dots.addView(d, LinearLayout.LayoutParams(dp(if (i == cur) 16 else 7), dp(7)).apply {
+                leftMargin = dp(3); rightMargin = dp(3)
+            })
+        }
     }
 
     private fun filterDrawer() {
@@ -351,7 +450,6 @@ class MainActivity : Activity() {
     private fun buildSideBar(list: List<AppInfo>) {
         val l = ArrayList<Pair<String, Int>>()
         list.forEachIndexed { i, a -> if (l.isEmpty() || l.last().first != a.letter) l.add(a.letter to i) }
-        // gộp các nhóm trùng chữ (nếu sắp xếp có xen kẽ)
         letters = l.distinctBy { it.first }
         sideBar.removeAllViews()
         sideBar.visibility = if (letters.size > 1) View.VISIBLE else View.GONE
@@ -392,6 +490,18 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- mở app & hành động
+
+    fun isSelected(key: String) = selecting && key in selected
+
+    /** Chạm vào icon: khi đang chọn nhiều thì chọn/bỏ chọn, bình thường thì mở app. */
+    fun onIconClick(a: AppInfo, img: View, selectable: Boolean) {
+        if (selecting && selectable) {
+            if (!selected.remove(a.key)) selected.add(a.key)
+            refreshSelection()
+            return
+        }
+        launch(a, img)
+    }
 
     fun launch(a: AppInfo, v: View?) {
         val fid = a.folderId
@@ -439,8 +549,72 @@ class MainActivity : Activity() {
         } catch (e: Exception) {}
     }
 
-    /** Tắt màn hình bằng quyền Quản trị thiết bị (không cần Trợ năng). */
+    // ---------------------------------------------------------------- tắt màn hình
+
     private fun lockScreen() {
+        if (prefs.lockMethod == 1) lockByAdmin() else lockByTimeout()
+    }
+
+    /**
+     * Cách mặc định: tạm hạ thời gian chờ tắt màn hình xuống thấp nhất để máy TỰ tắt
+     * như khi để yên. Không cần Trợ năng hay Quản trị → vân tay và app ngân hàng vẫn dùng bình thường.
+     * Khi màn hình tắt, thời gian chờ được trả lại như cũ.
+     */
+    private fun lockByTimeout() {
+        if (!Settings.System.canWrite(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Chạm 2 lần để tắt màn hình")
+                .setMessage("Cần cho COMFY quyền \"Sửa đổi cài đặt hệ thống\" một lần. Quyền này chỉ để tạm đổi thời gian tự tắt màn hình — không phải Trợ năng hay Quản trị, nên vân tay và app ngân hàng vẫn dùng bình thường.")
+                .setPositiveButton("Cấp quyền") { _, _ ->
+                    try {
+                        startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+                    } catch (e: Exception) { toast("Máy không hỗ trợ") }
+                }
+                .setNegativeButton("Để sau", null)
+                .show()
+            return
+        }
+        val cr = contentResolver
+        try {
+            if (!prefs.sp.contains("savedTimeout")) {
+                val cur = Settings.System.getInt(cr, Settings.System.SCREEN_OFF_TIMEOUT, 30000)
+                prefs.sp.edit().putInt("savedTimeout", if (cur < 5000) 30000 else cur).commit()
+            }
+            Settings.System.putInt(cr, Settings.System.SCREEN_OFF_TIMEOUT, 1000)
+        } catch (e: Exception) {
+            restoreTimeout()
+            toast("Không tắt được màn hình")
+            return
+        }
+        if (screenOffReceiver == null) {
+            val r = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, i: Intent?) { restoreTimeout() }
+            }
+            try {
+                registerReceiver(r, IntentFilter(Intent.ACTION_SCREEN_OFF))
+                screenOffReceiver = r
+            } catch (e: Exception) {}
+        }
+        // Phòng khi màn hình không tắt (ví dụ bạn vẫn đang chạm): 20 giây sau trả lại như cũ.
+        main.removeCallbacks(restoreRunnable)
+        main.postDelayed(restoreRunnable, 20000)
+    }
+
+    private fun restoreTimeout() {
+        main.removeCallbacks(restoreRunnable)
+        screenOffReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) {} }
+        screenOffReceiver = null
+        val saved = prefs.sp.getInt("savedTimeout", -1)
+        if (saved <= 0) return
+        try {
+            if (Settings.System.canWrite(this)) {
+                Settings.System.putInt(contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, saved)
+            }
+        } catch (e: Exception) {}
+        prefs.sp.edit().remove("savedTimeout").apply()
+    }
+
+    private fun lockByAdmin() {
         val dpm = getSystemService(DevicePolicyManager::class.java)
         val admin = ComponentName(this, LockAdmin::class.java)
         if (dpm.isAdminActive(admin)) {
@@ -448,9 +622,9 @@ class MainActivity : Activity() {
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Chạm 2 lần để tắt màn hình")
-            .setMessage("Cần bật quyền \"Quản trị thiết bị\" cho COMFY một lần. Quyền này chỉ dùng để tắt màn hình, không cần Trợ năng.\n\nLưu ý: muốn gỡ COMFY sau này, hãy tắt quyền này trong Cài đặt COMFY trước.")
-            .setPositiveButton("Bật ngay") { _, _ ->
+            .setTitle("Tắt ngay bằng Quản trị thiết bị")
+            .setMessage("Cách này tắt màn hình ngay nhưng lần mở khóa kế tiếp có thể phải nhập mã PIN thay vì vân tay. Muốn giữ vân tay, hãy chọn \"Hẹn giờ tắt màn hình\" trong Cài đặt COMFY → Cử chỉ.")
+            .setPositiveButton("Vẫn bật") { _, _ ->
                 try {
                     startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                         .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
@@ -458,13 +632,13 @@ class MainActivity : Activity() {
                             "COMFY chỉ dùng quyền này để tắt màn hình khi bạn chạm 2 lần."))
                 } catch (e: Exception) { toast("Máy không hỗ trợ") }
             }
-            .setNegativeButton("Để sau", null)
+            .setNegativeButton("Hủy", null)
             .show()
     }
 
     // ---------------------------------------------------------------- giao diện
 
-    private fun buildUi() {
+    private fun buildUi(startPage: Int) {
         loadedVer = prefs.ver
         dark = prefs.dark
         fg = if (dark) Color.WHITE else 0xFF1F2024.toInt()
@@ -477,44 +651,71 @@ class MainActivity : Activity() {
         dimView.setBackgroundColor(Color.argb(prefs.dim * 255 / 100, 0, 0, 0))
         root.addView(dimView, FrameLayout.LayoutParams(MATCH, MATCH))
 
+        val mainCol = LinearLayout(this)
+        mainCol.orientation = LinearLayout.VERTICAL
+
+        pageGrids.clear()
+        pageAdapters.clear()
+        homeHint = null
         val pages = ArrayList<View>()
         if (prefs.feed) pages.add(buildFeed()) else { frequentRow = null; todoBox = null; weatherText = null; airText = null }
-        homeIndex = pages.size
-        pages.add(buildHome())
+        homeStart = pages.size
+        for (i in 0 until pageCount()) pages.add(buildHomePage(i))
 
-        val pagerBox = FrameLayout(this)
         pager = ViewPager2(this)
-        pager.adapter = PagesAdapter(pages)
+        pagesAdapter = PagesAdapter(pages)
+        pager.adapter = pagesAdapter
         pager.offscreenPageLimit = 1
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
-                if (position != homeIndex) refreshFrequent()
+                buildDots()
+                if (position < homeStart) refreshFrequent()
             }
         })
-        pagerBox.addView(pager, FrameLayout.LayoutParams(MATCH, MATCH))
-        root.addView(pagerBox, FrameLayout.LayoutParams(MATCH, MATCH))
+        mainCol.addView(pager, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        dots = LinearLayout(this)
+        dots.orientation = LinearLayout.HORIZONTAL
+        dots.gravity = Gravity.CENTER
+        mainCol.addView(dots, LinearLayout.LayoutParams(MATCH, dp(18)))
+
+        val bottom = FrameLayout(this)
+        dock = LinearLayout(this)
+        dock.orientation = LinearLayout.HORIZONTAL
+        dock.gravity = Gravity.CENTER_VERTICAL
+        if (prefs.dockBg) dock.background = round(0x40FFFFFF, 28)
+        dock.setPadding(dp(6), dp(2), dp(6), dp(2))
+        bottom.addView(dock, FrameLayout.LayoutParams(MATCH, WRAP))
+        selectBar = buildSelectBar()
+        bottom.addView(selectBar, FrameLayout.LayoutParams(MATCH, WRAP))
+        mainCol.addView(bottom, LinearLayout.LayoutParams(MATCH, WRAP).apply {
+            leftMargin = dp(10); rightMargin = dp(10); bottomMargin = dp(6)
+        })
+        root.addView(mainCol, FrameLayout.LayoutParams(MATCH, MATCH))
 
         drawer = buildDrawer()
         drawer.visibility = View.GONE
         root.addView(drawer, FrameLayout.LayoutParams(MATCH, MATCH))
 
+        root.setOnDragListener { _, e -> onDrag(e) }
         root.setOnApplyWindowInsetsListener { _, ins ->
             @Suppress("DEPRECATION")
             val top = ins.systemWindowInsetTop
             @Suppress("DEPRECATION")
-            val bottom = ins.systemWindowInsetBottom
-            pagerBox.setPadding(0, top, 0, bottom)
-            drawer.setPadding(0, top, 0, bottom)
+            val bot = ins.systemWindowInsetBottom
+            mainCol.setPadding(0, top, 0, bot)
+            drawer.setPadding(0, top, 0, bot)
             ins
         }
         setContentView(root)
         root.requestApplyInsets()
-        pager.setCurrentItem(homeIndex, false)
+        pager.setCurrentItem(homeStart + startPage.coerceIn(0, pageCount() - 1), false)
+        selectBar.visibility = if (selecting) View.VISIBLE else View.GONE
     }
 
     private fun gesture(code: Int): (() -> Unit)? = if (code == 0) null else ({ doAction(code) })
 
-    private fun buildHome(): View {
+    private fun buildHomePage(index: Int): View {
         val g = GestureFrame(this)
         g.swipeUpAction = gesture(prefs.gUp)
         g.swipeDownAction = gesture(prefs.gDown)
@@ -527,9 +728,9 @@ class MainActivity : Activity() {
 
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(10), dp(16), dp(10), dp(8))
+        col.setPadding(dp(10), dp(16), dp(10), 0)
 
-        if (prefs.showClock) {
+        if (index == 0 && prefs.showClock) {
             val clock = TextClock(this)
             clock.format24Hour = "HH:mm"
             clock.format12Hour = "h:mm"
@@ -553,7 +754,7 @@ class MainActivity : Activity() {
             col.addView(date, LinearLayout.LayoutParams(MATCH, WRAP))
         }
 
-        if (prefs.showSearch) {
+        if (index == 0 && prefs.showSearch) {
             val bar = TextView(this)
             bar.text = "🔍   Tìm ứng dụng"
             bar.textSize = 15f
@@ -566,40 +767,150 @@ class MainActivity : Activity() {
             })
         }
 
-        homeHint = TextView(this)
-        homeHint.text = "Vuốt lên để mở danh sách ứng dụng.\nNhấn giữ một ứng dụng → \"Thêm vào màn hình chính\"."
-        homeHint.setTextColor(Color.WHITE)
-        homeHint.gravity = Gravity.CENTER
-        homeHint.textSize = 14f
-        shadow(homeHint)
-        col.addView(homeHint, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(40) })
+        if (index == 0) {
+            val hint = TextView(this)
+            hint.text = "Vuốt lên để mở danh sách ứng dụng.\nNhấn giữ một ứng dụng rồi kéo ra đây."
+            hint.setTextColor(Color.WHITE)
+            hint.gravity = Gravity.CENTER
+            hint.textSize = 14f
+            shadow(hint)
+            col.addView(hint, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(40) })
+            homeHint = hint
+        }
 
-        homeGrid = RecyclerView(this)
-        homeGrid.overScrollMode = View.OVER_SCROLL_NEVER
-        homeGrid.layoutManager = object : GridLayoutManager(this@MainActivity, prefs.cols) {
+        val grid = RecyclerView(this)
+        grid.overScrollMode = View.OVER_SCROLL_NEVER
+        grid.layoutManager = object : GridLayoutManager(this@MainActivity, prefs.cols) {
             override fun canScrollVertically() = false
         }
-        val ha = AppAdapter(this, prefs.labels, Color.WHITE) { a, v -> showAppMenu(a, v) }
-        homeAdapter = ha
-        homeGrid.adapter = ha
-        // Chia đều chiều cao cho số hàng đã chọn
-        homeGrid.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            val h = bottom - top
-            if (h > 0 && h != oldBottom - oldTop) {
-                homeGrid.post { ha.cellH = h / prefs.rows.coerceAtLeast(1) }
+        val ad = AppAdapter(this, prefs.labels, Color.WHITE, true) { a, v ->
+            if (selecting) {
+                selected.add(a.key)
+                refreshSelection()
+                startAppDrag(a, v, false)
+            } else {
+                if (!prefs.lockLayout) startAppDrag(a, v, false)
+                showAppMenu(a, v)
             }
         }
-        col.addView(homeGrid, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = dp(12) })
-
-        dock = LinearLayout(this)
-        dock.orientation = LinearLayout.HORIZONTAL
-        dock.gravity = Gravity.CENTER_VERTICAL
-        if (prefs.dockBg) dock.background = round(0x40FFFFFF, 28)
-        dock.setPadding(dp(6), dp(2), dp(6), dp(2))
-        col.addView(dock, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4); bottomMargin = dp(6) })
+        ad.items = pageKeys(index).mapNotNull { item(it) }.take(cap())
+        grid.adapter = ad
+        grid.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val h = bottom - top
+            if (h > 0 && h != oldBottom - oldTop) {
+                grid.post { ad.cellH = h / prefs.rows.coerceAtLeast(1) }
+            }
+        }
+        col.addView(grid, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = dp(12) })
+        pageGrids.add(grid)
+        pageAdapters.add(ad)
 
         g.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
         return g
+    }
+
+    private fun barButton(text: String, click: () -> Unit): TextView {
+        val b = TextView(this)
+        b.text = text
+        b.textSize = 13f
+        b.gravity = Gravity.CENTER
+        b.setTextColor(Color.WHITE)
+        b.background = round(0x33FFFFFF, 16)
+        b.setPadding(dp(8), dp(10), dp(8), dp(10))
+        b.setOnClickListener { click() }
+        return b
+    }
+
+    private fun buildSelectBar(): LinearLayout {
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.VERTICAL
+        bar.background = round(0xE61C1D22.toInt(), 22)
+        bar.setPadding(dp(10), dp(8), dp(10), dp(10))
+        selectCount = TextView(this)
+        selectCount.setTextColor(Color.WHITE)
+        selectCount.textSize = 13f
+        selectCount.gravity = Gravity.CENTER
+        bar.addView(selectCount, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) })
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        val lp = { LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(3); rightMargin = dp(3) } }
+        row.addView(barButton("📄 Chuyển trang") { moveSelectedDialog() }, lp())
+        row.addView(barButton("📁 Gom thư mục") { folderSelectedDialog() }, lp())
+        row.addView(barButton("✖ Gỡ") {
+            removeEverywhere(selected.toList()); exitSelect()
+        }, lp())
+        row.addView(barButton("✓ Xong") { exitSelect() }, lp())
+        bar.addView(row)
+        bar.visibility = View.GONE
+        return bar
+    }
+
+    private fun enterSelect(first: String?) {
+        if (prefs.lockLayout) { toast("Bố cục đang khóa. Mở khóa trong Cài đặt COMFY."); return }
+        selecting = true
+        selected.clear()
+        if (first != null) selected.add(first)
+        selectBar.visibility = View.VISIBLE
+        dock.visibility = View.GONE
+        refreshSelection()
+    }
+
+    private fun exitSelect() {
+        selecting = false
+        selected.clear()
+        selectBar.visibility = View.GONE
+        bindApps()
+    }
+
+    private fun refreshSelection() {
+        selectCount.text = "Đã chọn ${selected.size} • chạm icon để chọn, nhấn giữ để kéo cả nhóm"
+        pageAdapters.forEach { it.notifyDataSetChanged() }
+    }
+
+    private fun moveSelectedDialog() {
+        if (selected.isEmpty()) { toast("Chưa chọn ứng dụng nào"); return }
+        val n = pageCount()
+        val names = (1..n).map { "Trang $it" } + "➕  Trang mới"
+        AlertDialog.Builder(this)
+            .setTitle("Chuyển ${selected.size} mục sang")
+            .setItems(names.toTypedArray()) { _, w ->
+                val target = if (w < n) w else addPage()
+                if (target < 0) return@setItems
+                if (moveKeysTo(selected.toList(), target, -1)) {
+                    exitSelect()
+                    pager.setCurrentItem(homeStart + target, true)
+                }
+            }
+            .show()
+    }
+
+    private fun folderSelectedDialog() {
+        val appKeys = selected.filter { !it.startsWith("f:") }
+        if (appKeys.isEmpty()) { toast("Hãy chọn ít nhất 1 ứng dụng"); return }
+        chooseFolder("Gom ${appKeys.size} ứng dụng vào") { id ->
+            if (id == null) {
+                val firstKey = selected.firstOrNull { findPage(it) >= 0 }
+                createFolder(appKeys, firstKey)
+            } else addKeysToFolder(id, appKeys)
+            exitSelect()
+        }
+    }
+
+    /** Chuyển các mục sang trang [page] tại vị trí [index] (-1 = cuối trang). */
+    private fun moveKeysTo(keys: List<String>, page: Int, beforeKey: Int): Boolean {
+        val target = pageKeys(page)
+        val incoming = keys.count { it !in target }
+        if (target.size + incoming > cap()) {
+            toast("Trang ${page + 1} không đủ chỗ (${cap()} ô). Tăng hàng/cột hoặc chọn trang khác.")
+            return false
+        }
+        removeEverywhere(keys)
+        val l = pageKeys(page)
+        val idx = if (beforeKey in 0..l.size) beforeKey else l.size
+        l.addAll(idx, keys)
+        setPage(page, l)
+        bindApps()
+        return true
     }
 
     private fun buildDrawer(): GestureFrame {
@@ -656,7 +967,6 @@ class MainActivity : Activity() {
         webRow.setOnClickListener { webSearch() }
         col.addView(webRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        // Hàng dưới: thanh chữ cái bên trái + danh sách ứng dụng
         val body = LinearLayout(this)
         body.orientation = LinearLayout.HORIZONTAL
 
@@ -670,7 +980,10 @@ class MainActivity : Activity() {
         drawerList.layoutManager = GridLayoutManager(this, prefs.drawerCols)
         drawerList.clipToPadding = false
         drawerList.setPadding(0, dp(8), 0, dp(16))
-        val da = AppAdapter(this, prefs.drawerLabels, fg) { a, v -> showAppMenu(a, v) }
+        val da = AppAdapter(this, prefs.drawerLabels, fg, false) { a, v ->
+            if (!prefs.lockLayout) startAppDrag(a, v, true)
+            showAppMenu(a, v)
+        }
         drawerAdapter = da
         drawerList.adapter = da
         drawerList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -706,6 +1019,7 @@ class MainActivity : Activity() {
 
     private fun openDrawer(focus: Boolean) {
         if (drawer.visibility == View.VISIBLE) return
+        if (selecting) exitSelect()
         search.setText("")
         drawerList.scrollToPosition(0)
         drawer.visibility = View.VISIBLE
@@ -731,42 +1045,214 @@ class MainActivity : Activity() {
             .withEndAction { drawer.visibility = View.GONE }.start()
     }
 
+    // ---------------------------------------------------------------- kéo thả
+
+    private fun startAppDrag(a: AppInfo, v: View, fromDrawer: Boolean) {
+        val keys = if (!fromDrawer && selecting && a.key in selected) selected.toList() else listOf(a.key)
+        val vl = IntArray(2)
+        v.getLocationOnScreen(vl)
+        val rl = IntArray(2)
+        root.getLocationOnScreen(rl)
+        val info = DragInfo(keys, fromDrawer,
+            (vl[0] - rl[0] + v.width / 2).toFloat(), (vl[1] - rl[1] + v.height / 2).toFloat())
+        dragMoved = false
+        try {
+            v.startDragAndDrop(ClipData.newPlainText("comfy", a.key), View.DragShadowBuilder(v), info, 0)
+        } catch (e: Exception) {}
+    }
+
+    private fun onDrag(e: DragEvent): Boolean {
+        val info = e.localState as? DragInfo ?: return false
+        when (e.action) {
+            DragEvent.ACTION_DRAG_STARTED -> return true
+            DragEvent.ACTION_DRAG_LOCATION -> {
+                if (!dragMoved && hypot(e.x - info.sx, e.y - info.sy) > dp(36)) {
+                    dragMoved = true
+                    dragPopup?.dismiss()
+                    dragPopup = null
+                    if (info.fromDrawer) closeDrawer(false)
+                    if (pager.currentItem < homeStart) pager.setCurrentItem(homeStart, true)
+                }
+                if (dragMoved) {
+                    edgeCheck(e.x)
+                    hover(e.x, e.y)
+                }
+            }
+            DragEvent.ACTION_DROP -> if (dragMoved) drop(info, e.x, e.y)
+            DragEvent.ACTION_DRAG_ENDED -> {
+                main.removeCallbacks(flipRunnable)
+                flipDir = 0
+                clearHover()
+                if (dragMoved) {
+                    dragMoved = false
+                    if (selecting) exitSelect() else bindApps()
+                }
+            }
+        }
+        return true
+    }
+
+    private fun edgeCheck(x: Float) {
+        val edge = dp(30)
+        val dir = when {
+            x < edge -> -1
+            x > root.width - edge -> 1
+            else -> 0
+        }
+        if (dir != flipDir) {
+            flipDir = dir
+            main.removeCallbacks(flipRunnable)
+            if (dir != 0) main.postDelayed(flipRunnable, 550)
+        }
+    }
+
+    /** Giữ icon ở mép màn hình để sang trang khác; mép phải của trang cuối tạo trang mới. */
+    private fun flipPage() {
+        if (flipDir == 0) return
+        val cur = pager.currentItem - homeStart
+        if (cur < 0) return
+        var target = cur + flipDir
+        if (target < 0) return
+        if (target >= pageCount()) {
+            target = addPage()
+            if (target < 0) return
+        }
+        pager.setCurrentItem(homeStart + target, true)
+        main.postDelayed(flipRunnable, 1000)
+    }
+
+    private fun currentGrid(): RecyclerView? {
+        val p = pager.currentItem - homeStart
+        return if (p < 0) null else pageGrids.getOrNull(p)
+    }
+
+    private fun toGrid(g: View, x: Float, y: Float): Pair<Float, Float> {
+        val gl = IntArray(2)
+        g.getLocationOnScreen(gl)
+        val rl = IntArray(2)
+        root.getLocationOnScreen(rl)
+        return Pair(x + rl[0] - gl[0], y + rl[1] - gl[1])
+    }
+
+    private fun hover(x: Float, y: Float) {
+        val g = currentGrid()
+        if (g == null) { clearHover(); return }
+        val (gx, gy) = toGrid(g, x, y)
+        val child = g.findChildViewUnder(gx, gy)
+        if (child !== hoverView) {
+            clearHover()
+            child?.animate()?.scaleX(1.15f)?.scaleY(1.15f)?.setDuration(120)?.start()
+            hoverView = child
+        }
+    }
+
+    private fun clearHover() {
+        hoverView?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(120)?.start()
+        hoverView = null
+    }
+
+    private fun drop(info: DragInfo, x: Float, y: Float) {
+        val page = pager.currentItem - homeStart
+        if (page < 0) return
+        val g = pageGrids.getOrNull(page) ?: return
+        val ad = pageAdapters.getOrNull(page) ?: return
+        val keys = info.keys
+        val (gx, gy) = toGrid(g, x, y)
+        val child = g.findChildViewUnder(gx, gy)
+        var targetKey: String? = null
+        var center = false
+        if (child != null) {
+            val pos = g.getChildAdapterPosition(child)
+            targetKey = ad.items.getOrNull(pos)?.key
+            val cx = child.left + child.width / 2f
+            val cy = child.top + child.height / 2f
+            center = abs(gx - cx) < child.width * 0.22f && abs(gy - cy) < child.height * 0.22f
+        }
+        if (targetKey != null && targetKey in keys) return
+        val appKeys = keys.filter { !it.startsWith("f:") }
+
+        // Thả vào giữa một icon → gom thành thư mục (như Nova/Microsoft Launcher)
+        if (center && targetKey != null && appKeys.isNotEmpty()) {
+            if (targetKey.startsWith("f:")) {
+                addKeysToFolder(targetKey.removePrefix("f:"), appKeys)
+                toast("Đã thêm vào thư mục ${prefs.folderName(targetKey.removePrefix("f:"))}")
+            } else {
+                createFolder(listOf(targetKey) + appKeys, targetKey)
+            }
+            return
+        }
+
+        val l = pageKeys(page)
+        val before = if (targetKey != null) l.filter { it !in keys }.indexOf(targetKey) else -1
+        moveKeysTo(keys, page, before)
+    }
+
     // ---------------------------------------------------------------- thư mục
 
     private fun newFolderId() = SystemClock.elapsedRealtime().toString(36) + (0..999).random()
 
-    private fun addToFolder(a: AppInfo) {
-        val home = prefs.list("home")
-        val folders = home.filter { it.startsWith("f:") }
+    private fun allFolders(): List<String> =
+        (0 until pageCount()).flatMap { p -> pageKeys(p).filter { it.startsWith("f:") } }
+
+    /** Chọn thư mục có sẵn hoặc tạo mới (id = null). */
+    private fun chooseFolder(title: String, done: (String?) -> Unit) {
+        val folders = allFolders()
         val names = folders.map { prefs.folderName(it.removePrefix("f:")) } + "➕  Thư mục mới"
         AlertDialog.Builder(this)
-            .setTitle("Thêm ${a.label} vào thư mục")
+            .setTitle(title)
             .setItems(names.toTypedArray()) { _, w ->
-                val h = prefs.list("home")
-                if (w < folders.size) {
-                    val id = folders[w].removePrefix("f:")
-                    val l = prefs.list("fa_$id")
-                    if (a.key !in l) l.add(a.key)
-                    prefs.setList("fa_$id", l)
-                    h.remove(a.key)
-                    prefs.setList("home", h)
-                    bindApps()
-                } else {
-                    prompt("Tên thư mục", "Thư mục") { name ->
-                        val id = newFolderId()
-                        prefs.setFolderName(id, name.ifBlank { "Thư mục" })
-                        prefs.setList("fa_$id", listOf(a.key))
-                        val hh = prefs.list("home")
-                        val pos = hh.indexOf(a.key)
-                        if (pos >= 0) hh[pos] = "f:$id"
-                        else if (hh.size < prefs.rows * prefs.cols) hh.add("f:$id")
-                        else { toast("Màn hình chính đã đầy"); return@prompt }
-                        prefs.setList("home", hh)
-                        bindApps()
-                    }
-                }
+                done(if (w < folders.size) folders[w].removePrefix("f:") else null)
             }
             .show()
+    }
+
+    private fun addKeysToFolder(id: String, keys: List<String>) {
+        val l = prefs.list("fa_$id")
+        for (k in keys) if (k !in l) l.add(k)
+        prefs.setList("fa_$id", l)
+        removeEverywhere(keys)
+        bindApps()
+    }
+
+    /** Tạo thư mục mới chứa [members], đặt vào chỗ của [atKey] (nếu có) hoặc cuối trang hiện tại. */
+    private fun createFolder(members: List<String>, atKey: String?) {
+        val id = newFolderId()
+        prefs.setFolderName(id, "Thư mục")
+        prefs.setList("fa_$id", members.distinct())
+        val p = if (atKey != null) findPage(atKey) else -1
+        if (atKey != null && p >= 0) {
+            val l = pageKeys(p)
+            l[l.indexOf(atKey)] = "f:$id"
+            setPage(p, l)
+            removeEverywhere(members.filter { it != atKey })
+        } else {
+            removeEverywhere(members)
+            val cp = currentPage()
+            val l = pageKeys(cp)
+            if (l.size >= cap()) {
+                val np = addPage()
+                if (np < 0) { toast("Không còn chỗ"); return }
+                setPage(np, listOf("f:$id"))
+            } else {
+                l.add("f:$id")
+                setPage(cp, l)
+            }
+        }
+        bindApps()
+        toast("Đã tạo thư mục — nhấn giữ thư mục để đổi tên")
+    }
+
+    private fun addToFolder(a: AppInfo) {
+        chooseFolder("Thêm ${a.label} vào thư mục") { id ->
+            if (id == null) {
+                prompt("Tên thư mục", "Thư mục") { name ->
+                    createFolder(listOf(a.key), if (findPage(a.key) >= 0) a.key else null)
+                    val newId = allFolders().lastOrNull { prefs.list("fa_" + it.removePrefix("f:")) == listOf(a.key) }
+                    if (newId != null) prefs.setFolderName(newId.removePrefix("f:"), name.ifBlank { "Thư mục" })
+                    bindApps()
+                }
+            } else addKeysToFolder(id, listOf(a.key))
+        }
     }
 
     private fun openFolder(id: String) {
@@ -775,19 +1261,29 @@ class MainActivity : Activity() {
         val rv = RecyclerView(this)
         rv.layoutManager = GridLayoutManager(this, 4)
         rv.setPadding(dp(8), dp(8), dp(8), dp(8))
-        val ad = AppAdapter(this, true, Color.WHITE) { a, v ->
+        val ad = AppAdapter(this, true, Color.WHITE, false) { a, v ->
             val pm = PopupMenu(this, v)
-            pm.menu.add(0, 1, 0, "Bỏ khỏi thư mục")
-            pm.menu.add(0, 2, 1, "Thông tin ứng dụng")
+            pm.menu.add(0, 1, 0, "Đưa ra màn hình chính")
+            pm.menu.add(0, 3, 1, "Bỏ khỏi thư mục")
+            pm.menu.add(0, 2, 2, "Thông tin ứng dụng")
             pm.setOnMenuItemClickListener { mi ->
-                if (mi.itemId == 1) {
-                    val l = prefs.list("fa_$id")
-                    l.remove(a.key)
-                    prefs.setList("fa_$id", l)
-                    folderDialog?.dismiss()
-                    if (l.isEmpty()) deleteFolder(id, false)
-                    bindApps()
-                } else try { la.startAppDetailsActivity(a.component, a.user, null, null) } catch (e: Exception) {}
+                when (mi.itemId) {
+                    1, 3 -> {
+                        val l = prefs.list("fa_$id")
+                        l.remove(a.key)
+                        prefs.setList("fa_$id", l)
+                        if (mi.itemId == 1) {
+                            val p = findPage("f:$id").coerceAtLeast(0)
+                            val pl = pageKeys(p)
+                            if (pl.size < cap()) { pl.add(a.key); setPage(p, pl) }
+                            else toast("Trang đã đầy")
+                        }
+                        folderDialog?.dismiss()
+                        if (l.isEmpty()) deleteFolder(id, false)
+                        bindApps()
+                    }
+                    2 -> try { la.startAppDetailsActivity(a.component, a.user, null, null) } catch (e: Exception) {}
+                }
                 true
             }
             pm.show()
@@ -798,7 +1294,31 @@ class MainActivity : Activity() {
             .setTitle(prefs.folderName(id))
             .setView(rv)
             .setNeutralButton("Đổi tên") { _, _ -> renameFolder(id) }
+            .setNegativeButton("Thêm app") { _, _ -> addAppsToFolderDialog(id) }
             .setPositiveButton("Đóng", null)
+            .show()
+    }
+
+    /** Chọn nhiều ứng dụng từ danh sách để bỏ vào thư mục. */
+    private fun addAppsToFolderDialog(id: String) {
+        val current = prefs.list("fa_$id").toMutableSet()
+        val list = apps.filter { it.key !in prefs.hidden }
+        val labels = list.map { it.label }.toTypedArray()
+        val checked = list.map { it.key in current }.toBooleanArray()
+        AlertDialog.Builder(this)
+            .setTitle("Chọn ứng dụng cho \"${prefs.folderName(id)}\"")
+            .setMultiChoiceItems(labels, checked) { _, i, c ->
+                if (c) current.add(list[i].key) else current.remove(list[i].key)
+            }
+            .setPositiveButton("Lưu") { _, _ ->
+                val keep = prefs.list("fa_$id").filter { it in current }.toMutableList()
+                for (a in list) if (a.key in current && a.key !in keep) keep.add(a.key)
+                prefs.setList("fa_$id", keep)
+                removeEverywhere(keep)
+                if (keep.isEmpty()) deleteFolder(id, false)
+                bindApps()
+            }
+            .setNegativeButton("Hủy", null)
             .show()
     }
 
@@ -809,15 +1329,16 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Xóa thư mục; nếu giữ app thì đưa các app ra lại màn hình chính đúng chỗ thư mục. */
+    /** Xóa thư mục; nếu giữ app thì đưa các app ra lại đúng chỗ thư mục. */
     private fun deleteFolder(id: String, keepApps: Boolean) {
-        val home = prefs.list("home")
-        val pos = home.indexOf("f:$id")
-        if (pos >= 0) {
-            home.removeAt(pos)
-            if (keepApps) home.addAll(pos, prefs.list("fa_$id").filter { it !in home })
+        val p = findPage("f:$id")
+        if (p >= 0) {
+            val l = pageKeys(p)
+            val pos = l.indexOf("f:$id")
+            l.removeAt(pos)
+            if (keepApps) l.addAll(pos, prefs.list("fa_$id").filter { it !in l })
+            setPage(p, l.take(cap()))
         }
-        prefs.setList("home", home.take(prefs.rows * prefs.cols))
         prefs.sp.edit().remove("fa_$id").remove("fn_$id").apply()
     }
 
@@ -938,7 +1459,7 @@ class MainActivity : Activity() {
         nc.addView(note, LinearLayout.LayoutParams(MATCH, WRAP))
         col.addView(nc, gap())
 
-        val tip = hintText("Mẹo: vuốt sang trái để về màn hình chính • vuốt lên để mở ứng dụng • chạm 2 lần để tắt màn hình")
+        val tip = hintText("Mẹo: nhấn giữ icon rồi kéo để di chuyển • giữ ở mép màn hình để sang trang khác • thả vào giữa icon khác để tạo thư mục")
         tip.setTextColor(0xCCFFFFFF.toInt())
         shadow(tip)
         col.addView(tip, gap())
@@ -1099,79 +1620,92 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- menu
 
-    private fun move(listName: String, key: String, delta: Int) {
-        val l = prefs.list(listName)
+    private fun moveInPage(key: String, delta: Int) {
+        val p = findPage(key)
+        if (p < 0) return
+        val l = pageKeys(p)
+        val i = l.indexOf(key)
+        val j = i + delta
+        if (j < 0 || j >= l.size) return
+        l.removeAt(i)
+        l.add(j, key)
+        setPage(p, l)
+    }
+
+    private fun moveInDock(key: String, delta: Int) {
+        val l = prefs.list("dock")
         val i = l.indexOf(key)
         val j = i + delta
         if (i < 0 || j < 0 || j >= l.size) return
         l.removeAt(i)
         l.add(j, key)
-        prefs.setList(listName, l)
+        prefs.setList("dock", l)
     }
 
     fun showAppMenu(a: AppInfo, anchor: View) {
         val pm = PopupMenu(this, anchor)
+        dragPopup = pm
+        pm.setOnDismissListener { if (dragPopup === pm) dragPopup = null }
         val m = pm.menu
-        val home = prefs.list("home")
         val dockL = prefs.list("dock")
         val locked = prefs.lockLayout
         val fid = a.folderId
+        val onHome = findPage(a.key) >= 0
 
         if (fid != null) {
             m.add(0, 50, 0, "Mở thư mục")
             if (!locked) {
-                m.add(0, 51, 1, "Đổi tên thư mục")
-                m.add(0, 8, 2, "Dời sang trái")
-                m.add(0, 9, 3, "Dời sang phải")
+                m.add(0, 53, 1, "Thêm app vào thư mục…")
+                m.add(0, 51, 2, "Đổi tên thư mục")
+                m.add(0, 14, 3, "Chọn nhiều")
                 m.add(0, 52, 4, "Bỏ thư mục (giữ ứng dụng)")
             }
-        } else {
-            // Lối tắt của ứng dụng (cần COMFY là launcher mặc định)
-            val shortcuts = ArrayList<ShortcutInfo>()
-            try {
-                if (la.hasShortcutHostPermission()) {
-                    val q = LauncherApps.ShortcutQuery()
-                        .setPackage(a.component.packageName)
-                        .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
-                            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
-                            LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
-                    val list = la.getShortcuts(q, a.user) ?: emptyList()
-                    shortcuts.addAll(list.filter { it.isEnabled }.take(4))
-                }
-            } catch (e: Exception) {}
-            shortcuts.forEachIndexed { i, s -> m.add(1, 100 + i, i, "↗  " + (s.shortLabel ?: s.id)) }
-            pm.setOnMenuItemClickListener { item -> onMenu(item.itemId, a, shortcuts) }
-
-            if (!locked) {
-                if (a.key in home) {
-                    m.add(0, 1, 10, "Gỡ khỏi màn hình chính")
-                    m.add(0, 8, 11, "Dời sang trái")
-                    m.add(0, 9, 12, "Dời sang phải")
-                } else {
-                    m.add(0, 2, 10, "Thêm vào màn hình chính")
-                }
-                m.add(0, 12, 13, "Thêm vào thư mục…")
-                if (a.key in dockL) {
-                    m.add(0, 3, 14, "Gỡ khỏi thanh dock")
-                    m.add(0, 10, 15, "Dời trong dock sang trái")
-                    m.add(0, 11, 16, "Dời trong dock sang phải")
-                } else if (dockL.size < prefs.dockMax) {
-                    m.add(0, 4, 14, "Thêm vào thanh dock")
-                }
-            }
-            m.add(0, 13, 19, "Đổi tên")
-            m.add(0, 5, 20, "Ẩn ứng dụng")
-            m.add(0, 6, 21, "Thông tin ứng dụng")
-            m.add(0, 7, 22, "Gỡ cài đặt")
+            pm.setOnMenuItemClickListener { item -> onMenu(item.itemId, a, emptyList()) }
             pm.show()
             return
         }
-        pm.setOnMenuItemClickListener { item -> onMenu(item.itemId, a, emptyList()) }
+
+        val shortcuts = ArrayList<ShortcutInfo>()
+        try {
+            if (la.hasShortcutHostPermission()) {
+                val q = LauncherApps.ShortcutQuery()
+                    .setPackage(a.component.packageName)
+                    .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                val list = la.getShortcuts(q, a.user) ?: emptyList()
+                shortcuts.addAll(list.filter { it.isEnabled }.take(4))
+            }
+        } catch (e: Exception) {}
+        shortcuts.forEachIndexed { i, s -> m.add(1, 100 + i, i, "↗  " + (s.shortLabel ?: s.id)) }
+
+        if (!locked) {
+            if (onHome) {
+                m.add(0, 14, 10, "Chọn nhiều")
+                m.add(0, 1, 11, "Gỡ khỏi màn hình chính")
+                m.add(0, 8, 12, "Dời sang trái")
+                m.add(0, 9, 13, "Dời sang phải")
+            } else {
+                m.add(0, 2, 10, "Thêm vào màn hình chính")
+            }
+            m.add(0, 12, 14, "Thêm vào thư mục…")
+            if (a.key in dockL) {
+                m.add(0, 3, 15, "Gỡ khỏi thanh dock")
+                m.add(0, 10, 16, "Dời trong dock sang trái")
+                m.add(0, 11, 17, "Dời trong dock sang phải")
+            } else if (dockL.size < prefs.dockMax) {
+                m.add(0, 4, 15, "Thêm vào thanh dock")
+            }
+        }
+        m.add(0, 13, 19, "Đổi tên")
+        m.add(0, 5, 20, "Ẩn ứng dụng")
+        m.add(0, 6, 21, "Thông tin ứng dụng")
+        m.add(0, 7, 22, "Gỡ cài đặt")
+        pm.setOnMenuItemClickListener { item -> onMenu(item.itemId, a, shortcuts) }
         pm.show()
     }
 
     private fun onMenu(id: Int, a: AppInfo, shortcuts: List<ShortcutInfo>): Boolean {
-        val home = prefs.list("home")
         val dockL = prefs.list("dock")
         val fid = a.folderId
         when {
@@ -1179,19 +1713,24 @@ class MainActivity : Activity() {
                 la.startShortcut(shortcuts[id - 100], null, null)
                 closeDrawer(false)
             } catch (e: Exception) { toast("Không mở được lối tắt") }
-            id == 1 -> { home.remove(a.key); prefs.setList("home", home) }
+            id == 1 -> removeEverywhere(listOf(a.key))
             id == 2 -> {
-                val max = prefs.rows * prefs.cols
-                if (home.size >= max) toast("Màn hình chính đã đầy ($max ô). Tăng số hàng/cột trong Cài đặt.")
-                else { home.add(a.key); prefs.setList("home", home); toast("Đã thêm ${a.label}") }
+                val cp = currentPage()
+                val p = (listOf(cp) + (0 until pageCount())).firstOrNull { pageKeys(it).size < cap() }
+                    ?: addPage()
+                if (p >= 0) {
+                    val l = pageKeys(p); l.add(a.key); setPage(p, l)
+                    toast("Đã thêm ${a.label} vào trang ${p + 1}")
+                }
             }
             id == 3 -> { dockL.remove(a.key); prefs.setList("dock", dockL) }
             id == 4 -> { dockL.add(a.key); prefs.setList("dock", dockL) }
-            id == 8 -> move("home", a.key, -1)
-            id == 9 -> move("home", a.key, 1)
-            id == 10 -> move("dock", a.key, -1)
-            id == 11 -> move("dock", a.key, 1)
+            id == 8 -> moveInPage(a.key, -1)
+            id == 9 -> moveInPage(a.key, 1)
+            id == 10 -> moveInDock(a.key, -1)
+            id == 11 -> moveInDock(a.key, 1)
             id == 12 -> { addToFolder(a); return true }
+            id == 14 -> { if (drawer.visibility == View.VISIBLE) closeDrawer(false); enterSelect(a.key); return true }
             id == 13 -> {
                 prompt("Đổi tên ứng dụng (để trống = tên gốc)", a.label) { n ->
                     prefs.setCustomName(a.key, n)
@@ -1211,6 +1750,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) { toast("Không thể gỡ ứng dụng này") }
             id == 50 && fid != null -> { openFolder(fid); return true }
             id == 51 && fid != null -> { renameFolder(fid); return true }
+            id == 53 && fid != null -> { addAppsToFolderDialog(fid); return true }
             id == 52 && fid != null -> deleteFolder(fid, true)
         }
         bindApps()
@@ -1218,19 +1758,49 @@ class MainActivity : Activity() {
     }
 
     private fun showHomeMenu() {
-        val items = arrayOf("Đổi hình nền", "Hình nền Bing hôm nay", "Cài đặt COMFY", "Cài đặt điện thoại")
+        val page = currentPage()
+        val items = arrayOf(
+            "☑️  Chọn nhiều ứng dụng",
+            "📁  Tạo thư mục mới",
+            "➕  Thêm trang mới",
+            "🗑  Xóa trang này (trang ${page + 1})",
+            "🖼  Đổi hình nền",
+            "🌄  Hình nền Bing hôm nay",
+            "⚙️  Cài đặt COMFY",
+            "📱  Cài đặt điện thoại"
+        )
         AlertDialog.Builder(this)
             .setItems(items) { _, w ->
                 when (w) {
-                    0 -> try {
+                    0 -> enterSelect(null)
+                    1 -> {
+                        val id = newFolderId()
+                        prompt("Tên thư mục", "Thư mục") { n ->
+                            prefs.setFolderName(id, n.ifBlank { "Thư mục" })
+                            prefs.setList("fa_$id", emptyList())
+                            val l = pageKeys(page)
+                            if (l.size < cap()) { l.add("f:$id"); setPage(page, l); bindApps(); addAppsToFolderDialog(id) }
+                            else toast("Trang đã đầy")
+                        }
+                    }
+                    2 -> {
+                        val p = addPage()
+                        if (p >= 0) pager.setCurrentItem(homeStart + p, true)
+                    }
+                    3 -> AlertDialog.Builder(this)
+                        .setMessage("Xóa trang ${page + 1}? Các ứng dụng trên trang này chỉ bị gỡ khỏi màn hình chính, vẫn còn trong ngăn ứng dụng.")
+                        .setPositiveButton("Xóa") { _, _ -> deletePage(page) }
+                        .setNegativeButton("Hủy", null)
+                        .show()
+                    4 -> try {
                         startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền"))
                     } catch (e: Exception) {}
-                    1 -> {
+                    5 -> {
                         toast("Đang tải hình nền Bing…")
                         Tools.bingWallpaper(this) { ok -> toast(if (ok) "Đã đổi hình nền" else "Không tải được hình nền") }
                     }
-                    2 -> startActivity(Intent(this, SettingsActivity::class.java))
-                    3 -> openSystemSettings()
+                    6 -> startActivity(Intent(this, SettingsActivity::class.java))
+                    7 -> openSystemSettings()
                 }
             }
             .show()
@@ -1241,6 +1811,7 @@ class AppAdapter(
     private val act: MainActivity,
     private val showLabel: Boolean,
     private val labelColor: Int,
+    private val selectable: Boolean,
     private val onLong: (AppInfo, View) -> Unit
 ) : RecyclerView.Adapter<AppAdapter.VH>() {
 
@@ -1268,10 +1839,13 @@ class AppAdapter(
         val lp = h.box.layoutParams
         lp.height = if (cellH > 0) cellH else ViewGroup.LayoutParams.WRAP_CONTENT
         h.box.layoutParams = lp
+        h.box.scaleX = 1f
+        h.box.scaleY = 1f
+        h.box.background = if (selectable && act.isSelected(a.key)) act.selectedBg() else act.ripple()
         h.img.setImageDrawable(a.icon)
         h.txt.text = a.label
         h.box.contentDescription = a.label
-        h.box.setOnClickListener { act.launch(a, h.img) }
+        h.box.setOnClickListener { act.onIconClick(a, h.img, selectable) }
         h.box.setOnLongClickListener {
             act.markIconLongPress()
             onLong(a, h.box)

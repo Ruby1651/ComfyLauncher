@@ -1,6 +1,14 @@
-# COMFY Launcher — V2
+# COMFY Launcher — V3
 
 Launcher Android lấy cảm hứng từ Microsoft Launcher.
+
+## Mới trong V3
+- **Chạm 2 lần tắt màn hình kiểu hẹn giờ**: không cần Trợ năng hay Quản trị → vân tay và app ngân hàng dùng bình thường (chỉ cần quyền "Sửa đổi cài đặt hệ thống"). Màn hình tắt sau khoảng 1–10 giây tùy máy.
+- **Nhấn giữ rồi kéo** để di chuyển icon; giữ ở mép màn hình để sang trang khác, mép phải trang cuối tạo trang mới.
+- **Nhiều trang màn hình chính**, chấm chỉ trang.
+- **Chọn nhiều**: chọn nhiều app rồi chuyển trang, gom thư mục, gỡ — hoặc nhấn giữ để kéo cả nhóm.
+- **Thư mục**: thả icon vào giữa icon khác để tạo thư mục, thả vào thư mục để thêm; trong thư mục có "Thêm app" chọn nhiều cùng lúc.
+- Kéo app từ ngăn ứng dụng thẳng ra màn hình chính.
 
 ## Mới trong V2
 - Ngăn ứng dụng có **thanh chữ cái A–Z bên trái** (chạm/kéo để nhảy theo tên), tìm trên web khi không có app.
@@ -25,7 +33,7 @@ Launcher Android lấy cảm hứng từ Microsoft Launcher.
 1. Tạo repo mới trên GitHub, ví dụ `ComfyLauncher`.
 2. Tải toàn bộ nội dung thư mục này lên repo (giữ nguyên thư mục `.github`).
 3. Vào tab **Actions** → đợi "Build COMFY Launcher APK" chạy xong (dấu ✅).
-4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V2` → giải nén ra file APK → cài lên điện thoại.
+4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V3` → giải nén ra file APK → cài lên điện thoại.
 
 ## Sau khi cài
 1. Mở app **COMFY Launcher** (biểu tượng chú lừa) → bấm "Đặt COMFY làm launcher mặc định" → chọn COMFY Launcher.

@@ -69,7 +69,7 @@ class SettingsActivity : Activity() {
         icon.setImageDrawable(applicationInfo.loadIcon(packageManager))
         head.addView(icon, LinearLayout.LayoutParams(dp(56), dp(56)))
         val name = TextView(this)
-        name.text = "COMFY Launcher\nPhiên bản V2"
+        name.text = "COMFY Launcher\nPhiên bản V3"
         name.textSize = 18f
         name.setPadding(dp(14), 0, 0, 0)
         head.addView(name)
@@ -135,15 +135,30 @@ class SettingsActivity : Activity() {
         choice("Vuốt lên", Actions.names, prefs.gUp) { prefs.gUp = it }
         choice("Vuốt xuống", Actions.names, prefs.gDown) { prefs.gDown = it }
         choice("Chạm 2 lần", Actions.names, prefs.gDouble) { prefs.gDouble = it }
+        val methods = arrayOf(
+            "Hẹn giờ tắt màn hình (giữ vân tay, app ngân hàng) — khuyên dùng",
+            "Quản trị thiết bị (tắt ngay, có thể mất vân tay lần mở kế tiếp)"
+        )
+        choice("Cách tắt màn hình khi chạm 2 lần", methods, prefs.lockMethod) { prefs.lockMethod = it }
+        if (prefs.lockMethod == 0) {
+            val can = Settings.System.canWrite(this)
+            row(if (can) "✅ Quyền \"Sửa đổi cài đặt hệ thống\": Đã bật" else "👉 Quyền \"Sửa đổi cài đặt hệ thống\": Chưa bật",
+                if (can) "Máy sẽ tự tắt màn hình sau vài giây khi bạn chạm 2 lần" else "Chạm để bật — không phải Trợ năng, không ảnh hưởng ngân hàng") {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$packageName")))
+                } catch (e: Exception) { toast("Máy không hỗ trợ") }
+            }
+            note("Màn hình tắt theo kiểu \"hết thời gian chờ\" nên thường mất 1–10 giây tùy máy. Mở khóa bằng vân tay như bình thường.")
+        }
         val on = try { dpm.isAdminActive(admin) } catch (e: Exception) { false }
         if (on) {
-            row("🔒 Quyền tắt màn hình: Đã bật", "Chạm để tắt quyền (cần làm trước khi gỡ COMFY)") {
+            row("🔒 Quyền Quản trị thiết bị: Đang bật", "Chạm để tắt (cần tắt trước khi gỡ COMFY)") {
                 try { dpm.removeActiveAdmin(admin) } catch (e: Exception) {}
                 toast("Đã tắt quyền")
                 window.decorView.postDelayed({ build() }, 400)
             }
-        } else {
-            row("🔒 Quyền tắt màn hình: Chưa bật", "Chạm để bật — dùng Quản trị thiết bị, không cần Trợ năng") {
+        } else if (prefs.lockMethod == 1) {
+            row("🔒 Quyền Quản trị thiết bị: Chưa bật", "Chạm để bật") {
                 try {
                     startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                         .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
@@ -152,7 +167,7 @@ class SettingsActivity : Activity() {
                 } catch (e: Exception) { toast("Máy không hỗ trợ") }
             }
         }
-        note("Nhấn giữ chỗ trống trên màn hình chính để mở menu nhanh.")
+        note("Nhấn giữ chỗ trống: menu nhanh (chọn nhiều, tạo thư mục, thêm/xóa trang). Nhấn giữ icon rồi kéo để di chuyển, giữ ở mép màn hình để sang trang khác, thả vào giữa icon khác để tạo thư mục.")
 
         section("Ứng dụng")
         row("Ứng dụng đã ẩn", "${prefs.hidden.size} ứng dụng — chạm để chọn") { hiddenDialog() }

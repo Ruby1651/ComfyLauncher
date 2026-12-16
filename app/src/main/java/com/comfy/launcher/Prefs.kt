@@ -42,6 +42,10 @@ class Prefs(ctx: Context) {
     var gDown by IntP("gDown", 2)
     var gDouble by IntP("gDouble", 3)
 
+    var pages by IntP("pages", 1)
+    /** 0 = hẹn giờ tắt màn hình (giữ vân tay, ngân hàng), 1 = quản trị thiết bị */
+    var lockMethod by IntP("lockMethod", 0)
+
     var initialized by BoolP("init", false)
 
     var notes: String
