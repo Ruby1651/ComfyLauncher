@@ -2,10 +2,11 @@ package com.comfy.launcher
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -14,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -25,9 +27,13 @@ private const val BLUE = 0xFF4F8CFF.toInt()
 class SettingsActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var col: LinearLayout
+    private var scroll: ScrollView? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    private val dpm by lazy { getSystemService(DevicePolicyManager::class.java) }
+    private val admin by lazy { ComponentName(this, LockAdmin::class.java) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,11 +53,13 @@ class SettingsActivity : Activity() {
     }
 
     private fun build() {
-        val scroll = ScrollView(this)
+        val keepY = scroll?.scrollY ?: 0
+        val sv = ScrollView(this)
+        scroll = sv
         col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(16), dp(16), dp(16), dp(32))
-        scroll.addView(col)
+        col.setPadding(dp(16), dp(16), dp(16), dp(40))
+        sv.addView(col)
 
         // Đầu trang
         val head = LinearLayout(this)
@@ -61,7 +69,7 @@ class SettingsActivity : Activity() {
         icon.setImageDrawable(applicationInfo.loadIcon(packageManager))
         head.addView(icon, LinearLayout.LayoutParams(dp(56), dp(56)))
         val name = TextView(this)
-        name.text = "COMFY Launcher\nPhiên bản V1"
+        name.text = "COMFY Launcher\nPhiên bản V2"
         name.textSize = 18f
         name.setPadding(dp(14), 0, 0, 0)
         head.addView(name)
@@ -75,20 +83,43 @@ class SettingsActivity : Activity() {
             try { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
             catch (e: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
         }
+        row("⚙️ Cài đặt hệ thống", "Mở Cài đặt của điện thoại") {
+            try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (e: Exception) {}
+        }
+
+        section("Bố cục màn hình chính")
+        slider("Số cột", 3, 8, prefs.cols, { "$it cột" }) { prefs.cols = it }
+        slider("Số hàng", 3, 9, prefs.rows, { "$it hàng" }) { prefs.rows = it }
+        note("Màn hình chính chứa tối đa ${prefs.rows * prefs.cols} ứng dụng, chia đều theo hàng và cột.")
+        slider("Số ô trên thanh dock", 3, 7, prefs.dockMax, { "$it ô" }) { prefs.dockMax = it }
+        toggle("Nền mờ cho thanh dock", prefs.dockBg) { prefs.dockBg = it }
+        toggle("Hiện đồng hồ và ngày", prefs.showClock) { prefs.showClock = it }
+        toggle("Hiện thanh tìm kiếm", prefs.showSearch) { prefs.showSearch = it }
+        toggle("Hiện tên ứng dụng ở màn hình chính", prefs.labels) { prefs.labels = it }
+        toggle("Khóa bố cục (không cho thêm, gỡ, dời icon)", prefs.lockLayout) { prefs.lockLayout = it }
+
+        section("Biểu tượng")
+        val preview = ImageView(this)
+        preview.setImageDrawable(applicationInfo.loadIcon(packageManager))
+        val pvBox = LinearLayout(this)
+        pvBox.gravity = Gravity.CENTER
+        pvBox.addView(preview, LinearLayout.LayoutParams(dp(prefs.iconSize), dp(prefs.iconSize)))
+        col.addView(pvBox, LinearLayout.LayoutParams(M, dp(96)))
+        slider("Cỡ biểu tượng", 32, 80, prefs.iconSize, { "$it" }, live = { v ->
+            preview.layoutParams = LinearLayout.LayoutParams(dp(v), dp(v))
+        }) { prefs.iconSize = it }
+        choice("Hình dạng biểu tượng", Icons.names, prefs.shape) { prefs.shape = it }
+
+        section("Ngăn ứng dụng")
+        slider("Số cột trong ngăn ứng dụng", 3, 7, prefs.drawerCols, { "$it cột" }) { prefs.drawerCols = it }
+        toggle("Hiện tên ứng dụng trong ngăn", prefs.drawerLabels) { prefs.drawerLabels = it }
+        note("Thanh chữ cái A–Z nằm bên trái ngăn ứng dụng: chạm hoặc kéo để nhảy tới ứng dụng theo tên.")
 
         section("Giao diện")
-        row("Số cột ứng dụng", "${prefs.cols} cột") {
-            prefs.cols = when (prefs.cols) { 4 -> 5; 5 -> 6; else -> 4 }; changed()
-        }
-        row("Cỡ biểu tượng", when (prefs.iconSize) { 44 -> "Nhỏ"; 60 -> "Lớn"; else -> "Vừa" }) {
-            prefs.iconSize = when (prefs.iconSize) { 44 -> 52; 52 -> 60; else -> 44 }; changed()
-        }
-        row("Làm tối hình nền", "${prefs.dim}%") {
-            prefs.dim = when (prefs.dim) { 0 -> 20; 20 -> 40; else -> 0 }; changed()
-        }
-        toggle("Hiện tên ứng dụng ở màn hình chính", prefs.labels) { prefs.labels = it }
         toggle("Giao diện tối (ngăn ứng dụng, thẻ tin)", prefs.dark) { prefs.dark = it }
         toggle("Trang Tin tức (vuốt sang phải)", prefs.feed) { prefs.feed = it }
+        toggle("Ẩn thanh trạng thái", prefs.hideStatus) { prefs.hideStatus = it }
+        slider("Làm tối hình nền", 0, 80, prefs.dim, { "$it%" }) { prefs.dim = it }
 
         section("Hình nền")
         row("Chọn hình nền", "Ảnh của bạn hoặc hình nền hệ thống") {
@@ -101,25 +132,38 @@ class SettingsActivity : Activity() {
         }
 
         section("Cử chỉ")
-        toggle("Vuốt xuống để mở thông báo", prefs.swipeDown) { prefs.swipeDown = it }
-        toggle("Chạm 2 lần để khóa màn hình", prefs.doubleTapLock) { prefs.doubleTapLock = it }
-        if (Build.VERSION.SDK_INT >= 28) {
-            row("Quyền khóa màn hình",
-                if (LockService.instance != null) "Đã bật" else "Chưa bật — chạm để bật trong Hỗ trợ tiếp cận") {
-                try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) {}
+        choice("Vuốt lên", Actions.names, prefs.gUp) { prefs.gUp = it }
+        choice("Vuốt xuống", Actions.names, prefs.gDown) { prefs.gDown = it }
+        choice("Chạm 2 lần", Actions.names, prefs.gDouble) { prefs.gDouble = it }
+        val on = try { dpm.isAdminActive(admin) } catch (e: Exception) { false }
+        if (on) {
+            row("🔒 Quyền tắt màn hình: Đã bật", "Chạm để tắt quyền (cần làm trước khi gỡ COMFY)") {
+                try { dpm.removeActiveAdmin(admin) } catch (e: Exception) {}
+                toast("Đã tắt quyền")
+                window.decorView.postDelayed({ build() }, 400)
+            }
+        } else {
+            row("🔒 Quyền tắt màn hình: Chưa bật", "Chạm để bật — dùng Quản trị thiết bị, không cần Trợ năng") {
+                try {
+                    startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                        .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                        .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                            "COMFY chỉ dùng quyền này để tắt màn hình khi bạn chạm 2 lần."))
+                } catch (e: Exception) { toast("Máy không hỗ trợ") }
             }
         }
-        note("Vuốt lên: mở ngăn ứng dụng • Nhấn giữ chỗ trống: menu nhanh")
+        note("Nhấn giữ chỗ trống trên màn hình chính để mở menu nhanh.")
 
         section("Ứng dụng")
         row("Ứng dụng đã ẩn", "${prefs.hidden.size} ứng dụng — chạm để chọn") { hiddenDialog() }
         row("Xóa thống kê \"hay dùng\"", "Làm mới danh sách ứng dụng hay dùng") {
             val e = prefs.sp.edit()
             prefs.sp.all.keys.filter { it.startsWith("c_") }.forEach { e.remove(it) }
-            e.apply(); changed(); toast("Đã xóa")
+            e.apply(); prefs.bump(); toast("Đã xóa")
         }
 
-        setContentView(scroll)
+        setContentView(sv)
+        sv.post { sv.scrollTo(0, keepY) }
     }
 
     private fun changed() {
@@ -141,7 +185,7 @@ class SettingsActivity : Activity() {
         v.text = t
         v.textSize = 13f
         v.alpha = 0.7f
-        col.addView(v, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(6) })
+        col.addView(v, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(6); bottomMargin = dp(6) })
     }
 
     private fun ripple(v: View) {
@@ -172,9 +216,53 @@ class SettingsActivity : Activity() {
         col.addView(sw, LinearLayout.LayoutParams(M, W))
     }
 
+    private fun slider(
+        title: String, min: Int, max: Int, value: Int, fmt: (Int) -> String,
+        live: ((Int) -> Unit)? = null, set: (Int) -> Unit
+    ) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(4), dp(10), dp(4), dp(6))
+        val t = TextView(this)
+        t.textSize = 16f
+        t.text = "$title: ${fmt(value)}"
+        val sb = SeekBar(this)
+        sb.min = min
+        sb.max = max
+        sb.progress = value.coerceIn(min, max)
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                t.text = "$title: ${fmt(p)}"
+                live?.invoke(p)
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                set(s?.progress ?: value)
+                prefs.bump()
+            }
+        })
+        box.addView(t)
+        box.addView(sb, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(4) })
+        col.addView(box, LinearLayout.LayoutParams(M, W))
+    }
+
+    private fun choice(title: String, options: Array<String>, current: Int, set: (Int) -> Unit) {
+        row(title, options.getOrElse(current) { options[0] }) {
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setSingleChoiceItems(options, current) { d, w ->
+                    set(w)
+                    d.dismiss()
+                    changed()
+                }
+                .setNegativeButton("Hủy", null)
+                .show()
+        }
+    }
+
     private fun hiddenDialog() {
         Thread {
-            val apps = AppRepo.load(this)
+            val apps = AppRepo.load(this, 0, 0)
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 val hidden = prefs.hidden.toMutableSet()

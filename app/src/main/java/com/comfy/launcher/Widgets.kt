@@ -2,6 +2,15 @@ package com.comfy.launcher
 
 import android.app.WallpaperManager
 import android.content.Context
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.view.GestureDetector
@@ -14,7 +23,12 @@ import androidx.recyclerview.widget.RecyclerView
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sign
+import kotlin.math.sin
 
 /** Khung nhận cử chỉ: vuốt lên, vuốt xuống, chạm 2 lần, nhấn giữ chỗ trống. */
 class GestureFrame(ctx: Context) : FrameLayout(ctx) {
@@ -87,6 +101,71 @@ class PagesAdapter(private val pages: List<View>) : RecyclerView.Adapter<Recycle
         return object : RecyclerView.ViewHolder(v) {}
     }
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {}
+}
+
+/** Hình dạng biểu tượng giống Nova Launcher. */
+object Icons {
+    val names = arrayOf(
+        "Mặc định của máy",
+        "Hình tròn",
+        "Vuông bo góc",
+        "Vuông góc nhọn",
+        "Squircle (giữa vuông và tròn)",
+        "Giọt nước"
+    )
+
+    fun path(shape: Int, s: Float): Path {
+        val p = Path()
+        when (shape) {
+            1 -> p.addCircle(s / 2f, s / 2f, s / 2f, Path.Direction.CW)
+            3 -> p.addRect(0f, 0f, s, s, Path.Direction.CW)
+            4 -> {
+                // Siêu elip |x|^4 + |y|^4 = 1
+                val r = s / 2.0
+                val n = 120
+                for (i in 0 until n) {
+                    val t = 2.0 * PI * i / n
+                    val c = cos(t)
+                    val sn = sin(t)
+                    val x = (r + r * sign(c) * abs(c).pow(0.5)).toFloat()
+                    val y = (r + r * sign(sn) * abs(sn).pow(0.5)).toFloat()
+                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                }
+                p.close()
+            }
+            5 -> {
+                val big = s / 2f
+                val small = s * 0.12f
+                // trái-trên, phải-trên, phải-dưới (nhọn), trái-dưới
+                p.addRoundRect(RectF(0f, 0f, s, s),
+                    floatArrayOf(big, big, big, big, small, small, big, big), Path.Direction.CW)
+            }
+            else -> {
+                val r = s * 0.22f
+                p.addRoundRect(RectF(0f, 0f, s, s), r, r, Path.Direction.CW)
+            }
+        }
+        return p
+    }
+
+    /** Vẽ lại icon theo hình đã chọn. shape = 0 giữ nguyên icon gốc. */
+    fun shaped(res: Resources, d: Drawable, shape: Int, px: Int): Drawable {
+        if (shape == 0 || px <= 0) return d
+        val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.clipPath(path(shape, px.toFloat()))
+        if (d is AdaptiveIconDrawable) {
+            val o = px / 4 // lớp nền/tiền cảnh lớn hơn vùng hiển thị 50%
+            d.background?.let { it.setBounds(-o, -o, px + o, px + o); it.draw(c) }
+            d.foreground?.let { it.setBounds(-o, -o, px + o, px + o); it.draw(c) }
+        } else {
+            c.drawColor(Color.WHITE)
+            val ins = (px * 0.16f).toInt()
+            d.setBounds(ins, ins, px - ins, px - ins)
+            d.draw(c)
+        }
+        return BitmapDrawable(res, bmp)
+    }
 }
 
 object Tools {

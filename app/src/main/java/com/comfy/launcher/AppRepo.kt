@@ -16,9 +16,15 @@ class AppInfo(
     val component: ComponentName,
     val user: UserHandle,
     val icon: Drawable,
-    val key: String
+    val key: String,
+    val folderId: String? = null
 ) {
     val search: String = AppRepo.normalize(label)
+
+    /** Chữ cái đầu cho thanh A–Z: "Đ" → D, số/ký hiệu → #. */
+    val letter: String = search.firstOrNull()?.let {
+        if (it in 'a'..'z') it.uppercaseChar().toString() else "#"
+    } ?: "#"
 }
 
 object AppRepo {
@@ -30,7 +36,8 @@ object AppRepo {
         return n.replace(marks, "").replace('đ', 'd')
     }
 
-    fun load(ctx: Context): List<AppInfo> {
+    fun load(ctx: Context, shape: Int, iconPx: Int): List<AppInfo> {
+        val prefs = Prefs(ctx)
         val la = ctx.getSystemService(LauncherApps::class.java)
         val um = ctx.getSystemService(UserManager::class.java)
         val me = Process.myUserHandle()
@@ -41,8 +48,10 @@ object AppRepo {
             val list = try { la.getActivityList(null, user) } catch (e: Exception) { emptyList() }
             for (a in list) {
                 val key = a.componentName.flattenToString() + if (user == me) "" else "#$serial"
-                val icon = try { a.getBadgedIcon(0) } catch (e: Exception) { a.getIcon(0) }
-                out.add(AppInfo(a.label.toString(), a.componentName, user, icon, key))
+                val raw = try { a.getBadgedIcon(0) } catch (e: Exception) { a.getIcon(0) }
+                val icon = try { Icons.shaped(ctx.resources, raw, shape, iconPx) } catch (e: Exception) { raw }
+                val label = prefs.customName(key) ?: a.label.toString()
+                out.add(AppInfo(label, a.componentName, user, icon, key))
             }
         }
         val col = Collator.getInstance(Locale("vi"))

@@ -1,8 +1,17 @@
-# COMFY Launcher — V1
+# COMFY Launcher — V2
 
 Launcher Android lấy cảm hứng từ Microsoft Launcher.
 
-## Có gì trong V1
+## Mới trong V2
+- Ngăn ứng dụng có **thanh chữ cái A–Z bên trái** (chạm/kéo để nhảy theo tên), tìm trên web khi không có app.
+- **Chạm 2 lần để tắt màn hình** bằng quyền Quản trị thiết bị — không cần Trợ năng.
+- Tùy chỉnh **số hàng × số cột** màn hình chính, **thanh kéo cỡ biểu tượng**, số ô dock, **tắt nền dock**.
+- **Hình biểu tượng**: tròn, vuông bo góc, vuông góc nhọn, squircle, giọt nước.
+- **Thư mục** trên màn hình chính, **đổi tên app**, **khóa bố cục**, **ẩn thanh trạng thái**, ẩn/hiện đồng hồ và thanh tìm kiếm.
+- **Cử chỉ tùy chỉnh** (vuốt lên, vuốt xuống, chạm 2 lần) kiểu Nova.
+- Mục **Cài đặt hệ thống** mở thẳng Cài đặt của điện thoại.
+
+## Có từ V1
 - **Màn hình chính**: đồng hồ lớn + ngày, thanh tìm kiếm, lưới ứng dụng do bạn chọn, thanh **dock** 5 ô.
 - **Ngăn ứng dụng** (vuốt lên): xếp A–Z, tìm kiếm không cần gõ dấu ("tin nhan" → "Tin nhắn"), bấm Enter mở ngay kết quả đầu.
 - **Nhấn giữ ứng dụng**: lối tắt của app (ví dụ "Soạn tin mới"), thêm/gỡ khỏi màn hình chính và dock, dời trái/phải, ẩn app, thông tin app, gỡ cài đặt.
@@ -16,11 +25,11 @@ Launcher Android lấy cảm hứng từ Microsoft Launcher.
 1. Tạo repo mới trên GitHub, ví dụ `ComfyLauncher`.
 2. Tải toàn bộ nội dung thư mục này lên repo (giữ nguyên thư mục `.github`).
 3. Vào tab **Actions** → đợi "Build COMFY Launcher APK" chạy xong (dấu ✅).
-4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V1` → giải nén ra file APK → cài lên điện thoại.
+4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V2` → giải nén ra file APK → cài lên điện thoại.
 
 ## Sau khi cài
 1. Mở app **COMFY Launcher** (biểu tượng chú lừa) → bấm "Đặt COMFY làm launcher mặc định" → chọn COMFY Launcher.
-2. Muốn dùng "chạm 2 lần để khóa": bật COMFY Launcher trong Cài đặt → Hỗ trợ tiếp cận.
+2. Chạm 2 lần lần đầu → bấm "Bật ngay" → "Kích hoạt" quyền Quản trị thiết bị. Muốn gỡ COMFY thì tắt quyền này trong Cài đặt COMFY trước.
 3. Lối tắt khi nhấn giữ chỉ hiện khi COMFY đã là launcher mặc định.
 
 ## Lưu ý
