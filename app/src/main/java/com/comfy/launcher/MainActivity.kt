@@ -1874,7 +1874,9 @@ class MainActivity : Activity() {
             }
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
                 @Suppress("UNCHECKED_CAST")
-                val (img, lab) = holder.itemView.tag as Pair<ImageView, TextView>
+                val tags = holder.itemView.tag as Pair<ImageView, TextView>
+                val img = tags.first
+                val lab = tags.second
                 val page = stripOrder[position]
                 val cur = page == currentPage()
                 img.background = GradientDrawable().apply {
