@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">COMFY Launcher</string>
+    <string name="a11y_desc">COMFY Launcher chỉ dùng quyền này để khóa màn hình khi bạn chạm 2 lần vào màn hình chính. Không đọc hay thu thập nội dung màn hình.</string>
+</resources>
