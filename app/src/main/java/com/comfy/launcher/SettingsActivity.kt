@@ -144,7 +144,7 @@ class SettingsActivity : Activity() {
         icon.setImageDrawable(applicationInfo.loadIcon(packageManager))
         head.addView(icon, LinearLayout.LayoutParams(dp(52), dp(52)))
         val name = TextView(this)
-        name.text = "COMFY Launcher\nPhiên bản V9"
+        name.text = "COMFY Launcher\nPhiên bản V10"
         name.textSize = 16f
         name.setTextColor(Color.WHITE)
         name.setPadding(dp(14), 0, 0, 0)
@@ -168,8 +168,8 @@ class SettingsActivity : Activity() {
         item("swipe", 0, "Cử chỉ", "Vuốt, nhấn đúp, hai ngón, chụm, tắt màn hình") { open("gestures") }
         item("bell", 0, "Chấm thông báo", "Hiện chấm trên biểu tượng có thông báo") { open("feed") }
         item("backup", 0, "Sao lưu và khôi phục", "Lưu bố cục ra file hoặc khôi phục lại") { open("backup") }
-        item("info", 0, "Giới thiệu", "COMFY Launcher V9") {
-            AlertDialog.Builder(this).setTitle("COMFY Launcher V9")
+        item("info", 0, "Giới thiệu", "COMFY Launcher V10") {
+            AlertDialog.Builder(this).setTitle("COMFY Launcher V10")
                 .setMessage("Launcher do bạn tự làm, lấy cảm hứng từ Microsoft Launcher và Nova Launcher.\n\nMã nguồn: github.com/Ruby1651/ComfyLauncher")
                 .setPositiveButton("OK", null).show()
         }
@@ -349,12 +349,15 @@ class SettingsActivity : Activity() {
                 if (on) "Chạm 2 lần là màn hình tắt ngay, mở lại bằng vân tay" else "Chạm để mở Hỗ trợ tiếp cận → COMFY Launcher → Bật") {
                 try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) {}
             }
+            note("Lưu ý: Techcombank và một số app ngân hàng chặn mọi app Trợ năng không tải từ CH Play. Khi đó hãy chọn lại \"Hẹn giờ\" — COMFY tự tắt Trợ năng.")
             note("Nếu nút bật bị mờ: Thông tin ứng dụng COMFY → ⋮ → \"Cho phép cài đặt bị hạn chế\". Nếu app ngân hàng báo lỗi, chọn lại cách \"Hẹn giờ\" — COMFY sẽ tự tắt Trợ năng.")
             item("info", 0, "Mở Thông tin ứng dụng COMFY", "Dùng khi gặp \"Cài đặt bị hạn chế\"") {
                 try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } catch (e: Exception) {}
             }
         }
         if (prefs.lockMethod == 0) {
+            toggle("Tối màn hình ngay khi chạm 2 lần", prefs.instantDark) { prefs.instantDark = it }
+            note("Màn hình tối hẳn ngay lập tức, rồi máy tự tắt và khóa như bình thường — mở lại bằng vân tay, app ngân hàng không bị ảnh hưởng.")
             val can = Settings.System.canWrite(this)
             item(if (can) "check" else "lock", 0,
                 "Quyền \"Sửa đổi cài đặt hệ thống\": " + if (can) "Đã bật" else "Chưa bật",
@@ -415,7 +418,7 @@ class SettingsActivity : Activity() {
                 startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/json")
-                    .putExtra(Intent.EXTRA_TITLE, "COMFY-backup-V9.json"), REQ_EXPORT)
+                    .putExtra(Intent.EXTRA_TITLE, "COMFY-backup-V10.json"), REQ_EXPORT)
             } catch (e: Exception) { toast("Máy không hỗ trợ") }
         }
         item("restore", 0, "Khôi phục", "Chọn file sao lưu để khôi phục bố cục") {

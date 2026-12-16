@@ -162,6 +162,7 @@ class MainActivity : Activity() {
     private var folderView: View? = null
     private var openFolderId: String? = null
     private var dragMoved = false
+    private var dragSource: View? = null
     private var flipDir = 0
     private val flipRunnable = Runnable { flipPage() }
 
@@ -509,6 +510,7 @@ class MainActivity : Activity() {
         for (cell in model.load(p)) {
             val v = viewFor(cell) ?: continue
             (v.parent as? ViewGroup)?.removeView(v)
+            v.alpha = 1f
             grid.addView(v, CellGrid.LP(cell.r, cell.c, cell.sx, cell.sy))
         }
         grid.requestLayout()
@@ -840,6 +842,12 @@ class MainActivity : Activity() {
 
     /** Ngăn ứng dụng chạy theo ngón tay khi vuốt lên từ màn hình chính. */
     private var dragStartY = 0f
+    private val drawerGuard = Runnable {
+        if (::drawer.isInitialized && drawer.visibility == View.VISIBLE && drawer.translationY > 1f && drawer.translationY < root.height - 1f) {
+            drawer.animate().translationY(0f).alpha(1f).setDuration(150).start()
+            mainCol.animate().alpha(0.4f).setDuration(150).start()
+        }
+    }
 
     private fun dragDrawerOpen(dy: Float, rawDownY: Float) {
         val h = root.height.toFloat().coerceAtLeast(1f)
@@ -871,6 +879,8 @@ class MainActivity : Activity() {
 
     private fun settleDrawer(vy: Float) {
         val h = root.height.toFloat()
+        drawer.animate().cancel()
+        mainCol.animate().cancel()
         val open = when {
             vy < -250f -> true            // đang đi lên → mở hẳn
             vy > 600f -> false            // vuốt xuống rõ ràng → đóng
@@ -878,14 +888,18 @@ class MainActivity : Activity() {
         }
         if (open) {
             drawer.animate().translationY(0f).alpha(1f).setDuration(180)
-                .setInterpolator(DecelerateInterpolator()).start()
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction { drawer.translationY = 0f; drawer.alpha = 1f }.start()
             mainCol.animate().alpha(0.4f).setDuration(180).start()
         } else {
             drawer.animate().translationY(h).alpha(0f).setDuration(180)
                 .setInterpolator(DecelerateInterpolator())
-                .withEndAction { drawer.visibility = View.GONE }.start()
+                .withEndAction { drawer.visibility = View.GONE; drawer.translationY = 0f; mainCol.alpha = 1f }.start()
             mainCol.animate().alpha(1f).setDuration(180).start()
         }
+        // Lưới an toàn: nếu vì lý do gì ngăn còn dừng giữa chừng thì tự mở hẳn
+        main.removeCallbacks(drawerGuard)
+        main.postDelayed(drawerGuard, 400)
     }
 
     private fun openDrawer(focus: Boolean) {
@@ -1053,6 +1067,11 @@ class MainActivity : Activity() {
             toast("Không tắt được màn hình")
             return
         }
+        if (prefs.instantDark) {
+            val lp = window.attributes
+            lp.screenBrightness = 0.004f
+            window.attributes = lp
+        }
         if (screenOffReceiver == null) {
             val r = object : BroadcastReceiver() {
                 override fun onReceive(c: Context?, i: Intent?) { restoreTimeout() }
@@ -1068,6 +1087,13 @@ class MainActivity : Activity() {
 
     private fun restoreTimeout() {
         main.removeCallbacks(restoreRunnable)
+        try {
+            val lp = window.attributes
+            if (lp.screenBrightness >= 0f) {
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                window.attributes = lp
+            }
+        } catch (e: Exception) {}
         screenOffReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) {} }
         screenOffReceiver = null
         val saved = prefs.sp.getInt("savedTimeout", -1)
@@ -1807,6 +1833,7 @@ class MainActivity : Activity() {
         val info = DragInfo(keys, fromDrawer, fromDock, fromFolder,
             (vl[0] - rl[0] + v.width / 2).toFloat(), (vl[1] - rl[1] + v.height / 2).toFloat(), spanX, spanY)
         dragMoved = false
+        dragSource = v
         try {
             v.startDragAndDrop(ClipData.newPlainText("comfy", first), View.DragShadowBuilder(v), info, 0)
         } catch (e: Exception) {}
@@ -1819,6 +1846,7 @@ class MainActivity : Activity() {
             DragEvent.ACTION_DRAG_LOCATION -> {
                 if (!dragMoved && hypot(e.x - info.sx, e.y - info.sy) > dp(24)) {
                     dragMoved = true
+                    dragSource?.animate()?.alpha(0.15f)?.setDuration(120)?.start()
                     dismissPopup()
                     closeResize()
                     if (info.fromDrawer) closeDrawer(true)
@@ -1833,6 +1861,9 @@ class MainActivity : Activity() {
             }
             DragEvent.ACTION_DROP -> if (dragMoved) drop(info, e.x, e.y)
             DragEvent.ACTION_DRAG_ENDED -> {
+                dragSource?.animate()?.cancel()
+                dragSource?.alpha = 1f
+                dragSource = null
                 main.removeCallbacks(flipRunnable)
                 flipDir = 0
                 pageGrids.forEach { it.highlight = null }
