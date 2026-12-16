@@ -1,6 +1,15 @@
-# COMFY Launcher — V10
+# COMFY Launcher — V11
 
 Launcher Android lấy cảm hứng từ Microsoft Launcher.
+
+## Mới trong V11
+- Đế có ô cố định: kéo 1 icon ra, các icon khác đứng yên; thả vào đế đúng ô; kéo đổi chỗ trong đế.
+- Kéo widget lớn không còn nhảy lệch (lấy tâm widget làm điểm đặt).
+- Khung chỉnh cỡ widget: tay cầm to dễ kéo, xem trước vùng ô (xanh/đỏ) trong lúc kéo, khớp ô mượt.
+- Ngăn ứng dụng mượt hơn (dựng sẵn, dùng GPU khi kéo, không tải lại danh sách mỗi lần mở).
+- Thoát app ra vẫn ở trang đang xem; bấm Home khi đang ở launcher mới về trang chính.
+- Thanh "Xóa" / "Gỡ cài đặt" ở trên cùng khi kéo icon/widget.
+- Máy tính nhanh trong ô tìm kiếm (gõ 12*3+4).
 
 ## Mới trong V10
 - Cách Hẹn giờ: màn hình tối ngay khi chạm 2 lần, rồi tự tắt & khóa (giữ vân tay, không Trợ năng — Techcombank không chặn).
@@ -79,7 +88,7 @@ Launcher Android lấy cảm hứng từ Microsoft Launcher.
 1. Tạo repo mới trên GitHub, ví dụ `ComfyLauncher`.
 2. Tải toàn bộ nội dung thư mục này lên repo (giữ nguyên thư mục `.github`).
 3. Vào tab **Actions** → đợi "Build COMFY Launcher APK" chạy xong (dấu ✅).
-4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V10` → giải nén ra file APK → cài lên điện thoại.
+4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V11` → giải nén ra file APK → cài lên điện thoại.
 
 ## Sau khi cài
 1. Mở app **COMFY Launcher** (biểu tượng chú lừa) → bấm "Đặt COMFY làm launcher mặc định" → chọn COMFY Launcher.

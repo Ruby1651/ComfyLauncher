@@ -96,6 +96,32 @@ class DragInfo(
 /** Một ô icon: khung, ảnh, tên, chấm thông báo. */
 class IconCell(val box: LinearLayout, val img: ImageView, val txt: TextView, val dot: View)
 
+/** Bộ tính toán nhỏ cho ô tìm kiếm (cộng trừ nhân chia, ngoặc, %). */
+class Calc(private val t: String) {
+    private var i = 0
+    private fun peek() = if (i < t.length) t[i] else ' '
+    fun done() = i == t.length
+    private fun num(): Double {
+        if (peek() == '(') { i++; val v = expr(); if (peek() == ')') i++; return v }
+        if (peek() == '-') { i++; return -num() }
+        val st = i
+        while (i < t.length && (t[i].isDigit() || t[i] == '.')) i++
+        var v = t.substring(st, i).toDoubleOrNull() ?: throw IllegalArgumentException()
+        if (peek() == '%') { i++; v /= 100.0 }
+        return v
+    }
+    private fun term(): Double {
+        var v = num()
+        while (peek() == '*' || peek() == '/') { val op = t[i++]; val r = num(); v = if (op == '*') v * r else v / r }
+        return v
+    }
+    fun expr(): Double {
+        var v = term()
+        while (peek() == '+' || peek() == '-') { val op = t[i++]; val r = term(); v = if (op == '+') v + r else v - r }
+        return v
+    }
+}
+
 /** Một nút trong menu nổi. */
 class PopAction(val icon: String, val label: String, val run: () -> Unit)
 
@@ -139,6 +165,9 @@ class MainActivity : Activity() {
     private lateinit var overviewTop: LinearLayout
     private lateinit var overviewBottom: LinearLayout
     private lateinit var overlay: FrameLayout
+    private lateinit var dropBar: LinearLayout
+    private lateinit var dropRemove: LinearLayout
+    private lateinit var dropUninstall: LinearLayout
     private lateinit var drawer: GestureFrame
     private lateinit var drawerList: RecyclerView
     private lateinit var search: EditText
@@ -209,6 +238,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumedNow = true
         restoreTimeout()
         if (prefs.ver != loadedVer) {
             model.fixSize()
@@ -226,9 +256,23 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private var resumedNow = false
+
+    override fun onPause() {
+        resumedNow = false
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (Intent.ACTION_MAIN == intent.action) {
+            val alreadyHome = resumedNow && hasWindowFocus()
+            if (!alreadyHome) {
+                // vừa thoát một app ra: giữ nguyên trang đang xem
+                dismissPopup(); closeResize(); closeFolder()
+                if (drawer.visibility == View.VISIBLE) closeDrawer(false)
+                return
+            }
             when {
                 resizeView != null -> closeResize()
                 popupView != null -> dismissPopup()
@@ -567,10 +611,42 @@ class MainActivity : Activity() {
         return f
     }
 
+    /** Đế gồm các ô cố định; "-" là ô trống (icon khác không dồn lại khi kéo 1 icon ra). */
+    private fun dockSlots(): MutableList<String> {
+        val raw = (prefs.sp.getString("dock", "") ?: "").split("\n").filter { it.isNotEmpty() }.toMutableList()
+        val l = ArrayList<String>()
+        for (k in raw) if (l.size < prefs.dockMax) l.add(k)
+        // nếu giảm số ô mà còn app bị tràn thì dồn vào ô trống
+        for (k in raw.drop(prefs.dockMax)) if (k != "-") { val e = l.indexOf("-"); if (e >= 0) l[e] = k }
+        while (l.size < prefs.dockMax) l.add("-")
+        return l
+    }
+
+    private fun saveDock(l: List<String>) { prefs.sp.edit().putString("dock", l.joinToString("\n")).apply() }
+    private fun dockKeys(): List<String> = dockSlots().filter { it != "-" }
+    private fun dockRemove(keys: Collection<String>) {
+        val l = dockSlots()
+        for (i in l.indices) if (l[i] in keys) l[i] = "-"
+        saveDock(l)
+    }
+    private fun dockAdd(key: String): Boolean {
+        val l = dockSlots()
+        if (key in l) return true
+        val e = l.indexOf("-")
+        if (e < 0) return false
+        l[e] = key
+        saveDock(l)
+        return true
+    }
+
     private fun bindDock() {
         dock.removeAllViews()
-        val items = prefs.list("dock").mapNotNull { appMap[it] }.take(prefs.dockMax)
-        for (a in items) {
+        for (slot in dockSlots()) {
+            val a = appMap[slot]
+            if (a == null) {
+                dock.addView(View(this), LinearLayout.LayoutParams(0, dp(prefs.iconSize) + dp(8), 1f))
+                continue
+            }
             val ic = iconCell(false, Color.WHITE)
             ic.img.setImageDrawable(a.icon)
             ic.box.contentDescription = a.label
@@ -586,7 +662,6 @@ class MainActivity : Activity() {
             }
             dock.addView(ic.box, LinearLayout.LayoutParams(0, WRAP, 1f))
         }
-        for (i in items.size until prefs.dockMax) dock.addView(View(this), LinearLayout.LayoutParams(0, dp(prefs.iconSize), 1f))
         dock.visibility = if (selecting || overview) View.INVISIBLE else View.VISIBLE
     }
 
@@ -639,12 +714,35 @@ class MainActivity : Activity() {
             }
         }
         ad.rows = rows
-        if (raw.isNotEmpty() && list.isEmpty()) {
+        val calc = calcOf(raw)
+        if (calc != null) {
+            webRow.text = "= $calc   (chạm để sao chép)"
+            webRow.visibility = View.VISIBLE
+            webRow.setOnClickListener {
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(ClipData.newPlainText("kết quả", calc))
+                toast("Đã sao chép $calc")
+            }
+        } else if (raw.isNotEmpty() && list.isEmpty()) {
             webRow.text = "Tìm trên web: \"$raw\""
             webRow.visibility = View.VISIBLE
+            webRow.setOnClickListener { webSearch() }
         } else webRow.visibility = View.GONE
         letters = lets.distinctBy { it.first }
         buildScrubber()
+    }
+
+    /** Tính nhanh phép toán gõ trong ô tìm kiếm: 12*3+4, (5+5)/2, 15% … */
+    private fun calcOf(raw: String): String? {
+        val t = raw.replace(" ", "").replace("x", "*").replace("×", "*").replace("÷", "/").replace(",", ".")
+        if (t.length < 3 || !t.matches(Regex("[0-9.+\\-*/()%]+")) || !t.any { it in "+-*/%" } || !t.any { it.isDigit() }) return null
+        val calc = Calc(t)
+        return try {
+            val v = calc.expr()
+            if (!calc.done() || v.isNaN() || v.isInfinite()) null
+            else if (v == Math.floor(v) && abs(v) < 1e15) String.format(Locale.US, "%,.0f", v).replace(",", ".")
+            else String.format(Locale.US, "%.6f", v).trimEnd('0').trimEnd('.').replace(".", ",")
+        } catch (e: Exception) { null }
     }
 
     private fun firstDrawerApp(): AppInfo? = drawerApps(AppRepo.normalize(search.text.toString().trim())).firstOrNull()
@@ -768,6 +866,8 @@ class MainActivity : Activity() {
         drawerList.layoutManager = LinearLayoutManager(this)
         drawerList.clipToPadding = false
         drawerList.itemAnimator = null
+        drawerList.setHasFixedSize(true)
+        drawerList.setItemViewCacheSize(24)
         drawerList.setPadding(0, dp(6), 0, dp(24))
         val ra = RowAdapter(this, prefs.drawerCols, prefs.drawerLabels, fg) { a, v ->
             haptic(v)
@@ -836,7 +936,7 @@ class MainActivity : Activity() {
     private fun prepareDrawer() {
         if (selecting) exitSelect()
         if (overview) exitOverview()
-        search.setText("")
+        if (search.text.isNotEmpty()) search.setText("")
         drawerList.scrollToPosition(0)
     }
 
@@ -845,7 +945,6 @@ class MainActivity : Activity() {
     private val drawerGuard = Runnable {
         if (::drawer.isInitialized && drawer.visibility == View.VISIBLE && drawer.translationY > 1f && drawer.translationY < root.height - 1f) {
             drawer.animate().translationY(0f).alpha(1f).setDuration(150).start()
-            mainCol.animate().alpha(0.4f).setDuration(150).start()
         }
     }
 
@@ -853,6 +952,7 @@ class MainActivity : Activity() {
         val h = root.height.toFloat().coerceAtLeast(1f)
         if (drawer.visibility != View.VISIBLE) {
             prepareDrawer()
+            drawer.setLayerType(View.LAYER_TYPE_HARDWARE, null)
             drawer.visibility = View.VISIBLE
             val rl = IntArray(2)
             root.getLocationOnScreen(rl)
@@ -864,7 +964,6 @@ class MainActivity : Activity() {
         drawer.translationY = t
         val p = 1f - t / h
         drawer.alpha = (p * 2.5f).coerceIn(0f, 1f)
-        mainCol.alpha = 1f - p * 0.6f
     }
 
     private fun dragDrawerClose(dy: Float) {
@@ -872,8 +971,8 @@ class MainActivity : Activity() {
         val t = dy.coerceIn(0f, h)
         drawer.translationY = t
         val p = 1f - t / h
+        if (drawer.layerType != View.LAYER_TYPE_HARDWARE) drawer.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         drawer.alpha = (p * 1.4f).coerceIn(0f, 1f)
-        mainCol.alpha = 1f - p * 0.6f
         hideKeyboard()
     }
 
@@ -889,13 +988,11 @@ class MainActivity : Activity() {
         if (open) {
             drawer.animate().translationY(0f).alpha(1f).setDuration(180)
                 .setInterpolator(DecelerateInterpolator())
-                .withEndAction { drawer.translationY = 0f; drawer.alpha = 1f }.start()
-            mainCol.animate().alpha(0.4f).setDuration(180).start()
+                .withEndAction { drawer.translationY = 0f; drawer.alpha = 1f; drawer.setLayerType(View.LAYER_TYPE_NONE, null) }.start()
         } else {
             drawer.animate().translationY(h).alpha(0f).setDuration(180)
                 .setInterpolator(DecelerateInterpolator())
-                .withEndAction { drawer.visibility = View.GONE; drawer.translationY = 0f; mainCol.alpha = 1f }.start()
-            mainCol.animate().alpha(1f).setDuration(180).start()
+                .withEndAction { drawer.visibility = View.INVISIBLE; drawer.translationY = 0f; drawer.setLayerType(View.LAYER_TYPE_NONE, null) }.start()
         }
         // Lưới an toàn: nếu vì lý do gì ngăn còn dừng giữa chừng thì tự mở hẳn
         main.removeCallbacks(drawerGuard)
@@ -909,8 +1006,7 @@ class MainActivity : Activity() {
         drawer.alpha = 0f
         drawer.translationY = root.height * 0.3f
         drawer.animate().translationY(0f).alpha(1f).setDuration(220)
-            .setInterpolator(DecelerateInterpolator()).start()
-        mainCol.animate().alpha(0.4f).setDuration(220).start()
+            .setInterpolator(DecelerateInterpolator()).withLayer().start()
         if (focus) {
             search.requestFocus()
             main.postDelayed({
@@ -924,10 +1020,10 @@ class MainActivity : Activity() {
         hideKeyboard()
         search.clearFocus()
         bubble.visibility = View.GONE
-        mainCol.animate().alpha(1f).setDuration(if (animate) 180 else 0).start()
-        if (!animate) { drawer.visibility = View.GONE; mainCol.alpha = 1f; return }
-        drawer.animate().translationY(root.height * 0.3f).alpha(0f).setDuration(180)
-            .withEndAction { drawer.visibility = View.GONE }.start()
+        mainCol.alpha = 1f
+        if (!animate) { drawer.visibility = View.INVISIBLE; return }
+        drawer.animate().translationY(root.height * 0.3f).alpha(0f).setDuration(180).withLayer()
+            .withEndAction { drawer.visibility = View.INVISIBLE }.start()
     }
 
     // ================================================================ mở app & hành động
@@ -1195,8 +1291,18 @@ class MainActivity : Activity() {
         root.addView(overviewBottom, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
         drawer = buildDrawer()
-        drawer.visibility = View.GONE
+        drawer.visibility = View.INVISIBLE
         root.addView(drawer, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        dropBar = LinearLayout(this)
+        dropBar.orientation = LinearLayout.HORIZONTAL
+        dropBar.gravity = Gravity.CENTER
+        dropRemove = dropZone("close", "Xóa")
+        dropUninstall = dropZone("trash", "Gỡ cài đặt")
+        dropBar.addView(dropRemove, LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(12), 0, dp(6), 0) })
+        dropBar.addView(dropUninstall, LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(6), 0, dp(12), 0) })
+        dropBar.visibility = View.GONE
+        root.addView(dropBar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
 
         overlay = FrameLayout(this)
         overlay.visibility = View.GONE
@@ -1213,6 +1319,7 @@ class MainActivity : Activity() {
             mainCol.setPadding(0, insetTop, 0, insetBottom)
             drawer.setPadding(0, insetTop, 0, insetBottom)
             overviewTop.setPadding(dp(16), insetTop + dp(10), dp(16), dp(10))
+            dropBar.setPadding(0, insetTop + dp(8), 0, 0)
             overviewBottom.setPadding(dp(8), dp(10), dp(8), insetBottom + dp(14))
             ins
         }
@@ -1487,7 +1594,7 @@ class MainActivity : Activity() {
             where == "home" && !locked -> acts.add(PopAction("close", "Bỏ khỏi MH") { model.removeEverywhere(listOf(a.key)); bindApps() })
             where == "drawer" && !locked -> acts.add(PopAction("addhome", "Ra MH chính") { addToHome(a) })
             where == "dock" && !locked -> acts.add(PopAction("close", "Bỏ khỏi đế") {
-                val l = prefs.list("dock"); l.remove(a.key); prefs.setList("dock", l); bindApps()
+                dockRemove(listOf(a.key)); bindApps()
             })
             where.startsWith("folder:") -> acts.add(PopAction("out", "Bỏ ra") {
                 val id = where.removePrefix("folder:")
@@ -1499,15 +1606,15 @@ class MainActivity : Activity() {
     }
 
     private fun moreMenu(a: AppInfo, where: String) {
-        val dockL = prefs.list("dock")
+        val dockL = dockKeys()
         val labels = ArrayList<String>()
         val runs = ArrayList<() -> Unit>()
         fun add(l: String, r: () -> Unit) { labels.add(l); runs.add(r) }
         if (!prefs.lockLayout) {
             if (model.findPage(a.key) < 0 && !where.startsWith("folder:")) add("Thêm vào màn hình chính") { addToHome(a) }
             add("Thêm vào thư mục…") { addToFolder(a) }
-            if (a.key in dockL) add("Bỏ khỏi đế") { dockL.remove(a.key); prefs.setList("dock", dockL); bindApps() }
-            else if (dockL.size < prefs.dockMax) add("Thêm vào đế") { dockL.add(a.key); prefs.setList("dock", dockL); bindApps() }
+            if (a.key in dockL) add("Bỏ khỏi đế") { dockRemove(listOf(a.key)); bindApps() }
+            else if (dockL.size < prefs.dockMax) add("Thêm vào đế") { dockAdd(a.key); bindApps() }
         }
         add("Ẩn ứng dụng") {
             prefs.hidden = prefs.hidden + a.key
@@ -1853,10 +1960,15 @@ class MainActivity : Activity() {
                     if (info.fromFolder != null) closeFolder()
                     if (overview) exitOverview()
                     if (pager.currentItem < homeStart) pager.setCurrentItem(homeStart, true)
+                    showDropBar(info)
                 }
                 if (dragMoved) {
-                    edgeCheck(e.x)
-                    hover(info, e.x, e.y)
+                    if (hoverDropBar(e.x, e.y)) {
+                        pageGrids.forEach { it.highlight = null }
+                    } else {
+                        edgeCheck(e.x)
+                        hover(info, e.x, e.y)
+                    }
                 }
             }
             DragEvent.ACTION_DROP -> if (dragMoved) drop(info, e.x, e.y)
@@ -1868,6 +1980,7 @@ class MainActivity : Activity() {
                 flipDir = 0
                 pageGrids.forEach { it.highlight = null }
                 dock.alpha = 1f
+                dropBar.visibility = View.GONE
                 if (dragMoved) {
                     dragMoved = false
                     if (selecting) exitSelect() else bindApps()
@@ -1875,6 +1988,45 @@ class MainActivity : Activity() {
             }
         }
         return true
+    }
+
+    private fun dropZone(icon: String, label: String): LinearLayout {
+        val z = LinearLayout(this)
+        z.orientation = LinearLayout.HORIZONTAL
+        z.gravity = Gravity.CENTER
+        z.background = round(0xCC202124.toInt(), 28)
+        val i = ImageView(this)
+        i.setImageDrawable(LineIcon(icon, Color.WHITE))
+        z.addView(i, LinearLayout.LayoutParams(dp(20), dp(20)))
+        val t = TextView(this)
+        t.text = label
+        t.textSize = 14f
+        t.setTextColor(Color.WHITE)
+        t.setPadding(dp(10), 0, 0, 0)
+        z.addView(t)
+        return z
+    }
+
+    private fun inView(v: View, x: Float, y: Float): Boolean {
+        if (v.visibility != View.VISIBLE || v.width == 0) return false
+        val (lx, ly) = toLocal(v, x, y)
+        return lx >= 0 && ly >= 0 && lx <= v.width && ly <= v.height
+    }
+
+    private fun showDropBar(info: DragInfo) {
+        val single = info.keys.size == 1 && !info.keys[0].startsWith("f:") && !info.keys[0].startsWith("w:")
+        dropUninstall.visibility = if (single) View.VISIBLE else View.GONE
+        dropBar.alpha = 0f
+        dropBar.visibility = View.VISIBLE
+        dropBar.animate().alpha(1f).setDuration(150).start()
+    }
+
+    private fun hoverDropBar(x: Float, y: Float): Boolean {
+        val onR = inView(dropRemove, x, y)
+        val onU = inView(dropUninstall, x, y)
+        dropRemove.background = round(if (onR) 0xE6E53935.toInt() else 0xCC202124.toInt(), 28)
+        dropUninstall.background = round(if (onU) 0xE6E53935.toInt() else 0xCC202124.toInt(), 28)
+        return onR || onU
     }
 
     private fun edgeCheck(x: Float) {
@@ -1926,7 +2078,10 @@ class MainActivity : Activity() {
     }
 
     private fun targetCell(g: CellGrid, info: DragInfo, x: Float, y: Float): Pair<Int, Int> {
-        val (gx, gy) = toLocal(g, x, y)
+        val (gx0, gy0) = toLocal(g, x, y)
+        // ngón tay nằm giữa widget → tính ô góc trên-trái từ tâm
+        val gx = gx0 - (info.spanX - 1) * g.cellW() / 2f
+        val gy = gy0 - (info.spanY - 1) * g.cellH() / 2f
         val (r, c) = g.cellAt(gx, gy)
         return r.coerceAtMost(prefs.rows - info.spanY).coerceAtLeast(0) to
             c.coerceAtMost(prefs.cols - info.spanX).coerceAtLeast(0)
@@ -1963,25 +2118,49 @@ class MainActivity : Activity() {
     private fun detachSource(info: DragInfo) {
         val fid = info.fromFolder
         if (fid != null) removeFromFolder(fid, info.keys, false)
-        if (info.fromDock) {
-            val l = prefs.list("dock"); l.removeAll(info.keys.toSet()); prefs.setList("dock", l)
-        }
+        if (info.fromDock) dockRemove(info.keys)
         model.removeEverywhere(info.keys)
     }
 
     private fun drop(info: DragInfo, x: Float, y: Float) {
         val keys = info.keys
+        // Thả vào "Xóa" / "Gỡ cài đặt"
+        if (inView(dropUninstall, x, y) && keys.size == 1) {
+            appMap[keys[0]]?.let { uninstall(it) }
+            return
+        }
+        if (inView(dropRemove, x, y)) {
+            if (info.fromDrawer) return
+            for (k in keys) if (k.startsWith("w:")) {
+                val wid = k.removePrefix("w:").toIntOrNull()
+                if (wid != null) { widgetViews.remove(wid); try { host.deleteAppWidgetId(wid) } catch (e: Exception) {} }
+            }
+            detachSource(info)
+            bindApps()
+            haptic()
+            return
+        }
         val appKeys = keys.filter { !it.startsWith("f:") && !it.startsWith("w:") }
 
         // Thả vào đế (dock)
         if (appKeys.size == keys.size && overDock(x, y)) {
-            val l = prefs.list("dock").filter { it !in keys }.toMutableList()
-            if (l.size + keys.size > prefs.dockMax) { toast("Đế đã đầy (${prefs.dockMax} ô)"); return }
+            val slots = dockSlots()
             val (lx, _) = toLocal(dock, x, y)
-            val idx = ((lx / dock.width.coerceAtLeast(1)) * prefs.dockMax).toInt().coerceIn(0, l.size)
+            val idx = ((lx / dock.width.coerceAtLeast(1)) * prefs.dockMax).toInt().coerceIn(0, prefs.dockMax - 1)
+            if (info.fromDock && keys.size == 1) {
+                // đổi chỗ trong đế
+                val cur = slots.indexOf(keys[0])
+                if (cur >= 0) { slots[cur] = slots[idx]; slots[idx] = keys[0]; saveDock(slots); bindApps() }
+                return
+            }
+            // chọn ô trống gần chỗ thả nhất
+            val free = slots.indices.filter { slots[it] == "-" || slots[it] in keys }.sortedBy { abs(it - idx) }
+            if (free.size < keys.size) { toast("Đế đã đầy (${prefs.dockMax} ô)"); return }
             detachSource(info)
-            l.addAll(idx, keys)
-            prefs.setList("dock", l)
+            val fresh = dockSlots()
+            for (i in fresh.indices) if (fresh[i] in keys) fresh[i] = "-"
+            keys.forEachIndexed { n, k -> fresh[free[n]] = k }
+            saveDock(fresh)
             bindApps()
             return
         }
@@ -2301,13 +2480,15 @@ class MainActivity : Activity() {
             setColor(0x224F8CFF); setStroke(dp(2), ACCENT); cornerRadius = dp(18).toFloat()
         }
         scrim.addView(frame, FrameLayout.LayoutParams(1, 1))
-        val hs = dp(26)
+        val hs = dp(52) // vùng chạm lớn, chấm hiển thị nhỏ ở giữa
         val handles = (0 until 4).map {
-            val hv = View(this)
-            hv.background = GradientDrawable().apply {
+            val hv = FrameLayout(this)
+            val dotV = View(this)
+            dotV.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(dp(3), ACCENT)
             }
-            hv.elevation = dp(4).toFloat()
+            dotV.elevation = dp(4).toFloat()
+            hv.addView(dotV, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
             scrim.addView(hv, FrameLayout.LayoutParams(hs, hs))
             hv
         }
@@ -2362,16 +2543,28 @@ class MainActivity : Activity() {
                             3 -> rect[3] = (start[3] + dy).coerceIn(rect[1] + minH, maxB)
                         }
                         place()
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        // Bắt dính vào ô gần nhất
+                        // xem trước vùng ô sẽ chiếm
                         val c0 = Math.round((rect[0] - gx) / cw).coerceIn(0, prefs.cols - 1)
                         val c1 = Math.round((rect[2] - gx) / cw).coerceIn(c0 + 1, prefs.cols)
                         val r0 = Math.round((rect[1] - gy) / ch).coerceIn(0, prefs.rows - 1)
                         val r1 = Math.round((rect[3] - gy) / ch).coerceIn(r0 + 1, prefs.rows)
-                        val ok = placeWithPush(page, key, r0, c0, c1 - c0, r1 - r0)
-                        if (ok) haptic(hv)
-                        main.postDelayed({ showResize(id, key) }, 120)
+                        val ok = canPush(model.load(page), Cell(r0, c0, c1 - c0, r1 - r0, key), setOf(key))
+                        grid.highlightColor = if (ok) 0x554F8CFF else 0x55FF4D4F
+                        grid.highlight = Rect(c0, r0, c1, r1)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        grid.highlight = null
+                        val c0 = Math.round((rect[0] - gx) / cw).coerceIn(0, prefs.cols - 1)
+                        val c1 = Math.round((rect[2] - gx) / cw).coerceIn(c0 + 1, prefs.cols)
+                        val r0 = Math.round((rect[1] - gy) / ch).coerceIn(0, prefs.rows - 1)
+                        val r1 = Math.round((rect[3] - gy) / ch).coerceIn(r0 + 1, prefs.rows)
+                        // khớp khung vào đúng ô (mượt), rồi áp dụng
+                        rect[0] = gx + c0 * cw; rect[2] = gx + c1 * cw; rect[1] = gy + r0 * ch; rect[3] = gy + r1 * ch
+                        place()
+                        if (r0 != cell.r || c0 != cell.c || c1 - c0 != cell.sx || r1 - r0 != cell.sy) {
+                            if (placeWithPush(page, key, r0, c0, c1 - c0, r1 - r0)) haptic(hv)
+                            grid.post { main.postDelayed({ showResize(id, key) }, 60) }
+                        }
                     }
                 }
                 true
