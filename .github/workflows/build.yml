@@ -4,13 +4,16 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -31,3 +34,11 @@ jobs:
         with:
           name: COMFY-Launcher-V1
           path: out/COMFY-Launcher-V1.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1
+          name: COMFY Launcher V1
+          files: out/COMFY-Launcher-V1.apk
+          make_latest: true
