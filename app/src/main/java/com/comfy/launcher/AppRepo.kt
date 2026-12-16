@@ -46,6 +46,7 @@ object AppRepo {
         val me = Process.myUserHandle()
         val out = ArrayList<AppInfo>()
         val pack = prefs.iconPack.let { p -> if (p.isEmpty()) null else try { IconPack(ctx, p) } catch (e: Exception) { null } }
+        val packs = HashMap<String, IconPack>()
         val profiles: List<UserHandle> = try { la.profiles } catch (e: Exception) { listOf(me) }
         for (user in profiles) {
             val serial = try { um.getSerialNumberForUser(user) } catch (e: Exception) { 0L }
@@ -53,7 +54,13 @@ object AppRepo {
             for (a in list) {
                 val key = a.componentName.flattenToString() + if (user == me) "" else "#$serial"
                 val raw = try { a.getBadgedIcon(0) } catch (e: Exception) { a.getIcon(0) }
-                val packIcon = pack?.icon(a.componentName)
+                val ov = prefs.iconFor(key)
+                val packIcon = when {
+                    ov == "-" -> null
+                    ov.isNotEmpty() -> try { packs.getOrPut(ov) { IconPack(ctx, ov) }.icon(a.componentName) } catch (e: Exception) { null }
+                        ?: pack?.icon(a.componentName)
+                    else -> pack?.icon(a.componentName)
+                }
                 val icon = packIcon ?: try { Icons.shaped(ctx.resources, raw, shape, iconPx) } catch (e: Exception) { raw }
                 val label = prefs.customName(key) ?: a.label.toString()
                 out.add(AppInfo(label, a.componentName, user, icon, key))

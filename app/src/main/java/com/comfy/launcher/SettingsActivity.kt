@@ -6,12 +6,16 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -19,15 +23,23 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
 
 private const val M = ViewGroup.LayoutParams.MATCH_PARENT
 private const val W = ViewGroup.LayoutParams.WRAP_CONTENT
 private const val BLUE = 0xFF4F8CFF.toInt()
+private const val REQ_EXPORT = 41
+private const val REQ_IMPORT = 42
 
+/** Cài đặt kiểu Microsoft Launcher: danh sách mục lớn, mỗi mục mở một trang con. */
 class SettingsActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var col: LinearLayout
     private var scroll: ScrollView? = null
+    private var screen = "main"
+    private var sampleIcons: List<AppInfo> = emptyList()
+    private var preview: LinearLayout? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
@@ -38,12 +50,21 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        title = "Cài đặt COMFY"
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        Thread {
+            val l = try { AppRepo.load(this, 0, 0).take(12) } catch (e: Exception) { emptyList() }
+            runOnUiThread { sampleIcons = l; updatePreview() }
+        }.start()
     }
 
     override fun onResume() {
         super.onResume()
-        build()
+        build(keepScroll = true)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (screen != "main") { screen = "main"; build(false) } else super.onBackPressed()
     }
 
     private fun isDefaultLauncher(): Boolean {
@@ -52,63 +73,137 @@ class SettingsActivity : Activity() {
         return r?.activityInfo?.packageName == packageName
     }
 
-    private fun build() {
-        val keepY = scroll?.scrollY ?: 0
+    private fun open(s: String) { screen = s; build(false) }
+
+    private fun build(keepScroll: Boolean) {
+        val keepY = if (keepScroll) scroll?.scrollY ?: 0 else 0
+        preview = null
+        val rootBox = LinearLayout(this)
+        rootBox.orientation = LinearLayout.VERTICAL
+        rootBox.setBackgroundColor(0xF2121316.toInt())
+        rootBox.fitsSystemWindows = true
+
+        // Thanh tiêu đề
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(8), dp(10), dp(16), dp(10))
+        val back = TextView(this)
+        back.text = "←"
+        back.textSize = 22f
+        back.setTextColor(Color.WHITE)
+        back.setPadding(dp(10), dp(4), dp(16), dp(4))
+        back.setOnClickListener { onBackPressed() }
+        bar.addView(back)
+        val title = TextView(this)
+        title.textSize = 20f
+        title.setTextColor(Color.WHITE)
+        title.text = when (screen) {
+            "home" -> "Màn hình chính"
+            "icons" -> "Biểu tượng"
+            "dock" -> "Đế"
+            "drawer" -> "Ngăn ứng dụng"
+            "gestures" -> "Cử chỉ"
+            "theme" -> "Chủ đề và hình nền"
+            "feed" -> "Nguồn cấp và thông báo"
+            "backup" -> "Sao lưu và khôi phục"
+            else -> "Cài đặt COMFY Launcher"
+        }
+        bar.addView(title)
+        rootBox.addView(bar)
+
         val sv = ScrollView(this)
         scroll = sv
         col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(16), dp(16), dp(16), dp(40))
+        col.setPadding(dp(14), dp(4), dp(14), dp(40))
         sv.addView(col)
+        rootBox.addView(sv, LinearLayout.LayoutParams(M, 0, 1f))
 
-        // Đầu trang
+        when (screen) {
+            "home" -> buildHome()
+            "icons" -> buildIcons()
+            "dock" -> buildDock()
+            "drawer" -> buildDrawer()
+            "gestures" -> buildGestures()
+            "theme" -> buildTheme()
+            "feed" -> buildFeed()
+            "backup" -> buildBackup()
+            else -> buildMain()
+        }
+        setContentView(rootBox)
+        sv.post { sv.scrollTo(0, keepY) }
+    }
+
+    // ---------------------------------------------------------------- trang chính
+
+    private fun buildMain() {
         val head = LinearLayout(this)
         head.orientation = LinearLayout.HORIZONTAL
         head.gravity = Gravity.CENTER_VERTICAL
+        head.setPadding(dp(4), dp(8), 0, dp(12))
         val icon = ImageView(this)
         icon.setImageDrawable(applicationInfo.loadIcon(packageManager))
-        head.addView(icon, LinearLayout.LayoutParams(dp(56), dp(56)))
+        head.addView(icon, LinearLayout.LayoutParams(dp(52), dp(52)))
         val name = TextView(this)
-        name.text = "COMFY Launcher\nPhiên bản V4"
-        name.textSize = 18f
+        name.text = "COMFY Launcher\nPhiên bản V5"
+        name.textSize = 16f
+        name.setTextColor(Color.WHITE)
         name.setPadding(dp(14), 0, 0, 0)
         head.addView(name)
         col.addView(head)
 
         val isDef = isDefaultLauncher()
-        row(
-            if (isDef) "✅ COMFY đang là launcher mặc định" else "👉 Đặt COMFY làm launcher mặc định",
-            if (isDef) "Bấm phím Home để về COMFY" else "Chọn COMFY Launcher → Luôn luôn"
-        ) {
-            try { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
-            catch (e: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        if (!isDef) item("🏠", 0xFF4F8CFF.toInt(), "Đặt COMFY làm launcher mặc định", "Chọn COMFY Launcher → Luôn luôn") {
+            try { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) } catch (e: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
         }
-        row("⚙️ Cài đặt hệ thống", "Mở Cài đặt của điện thoại") {
+        item("⚙️", 0xFF607D8B.toInt(), "Cài đặt hệ thống", "Nhấn để mở cài đặt của điện thoại") {
             try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (e: Exception) {}
         }
+        item("🖼", 0xFFE53935.toInt(), "Hình nền và chủ đề", "Bing hằng ngày, hình nền riêng, sáng / tối") { open("theme") }
+        item("📱", 0xFF8E24AA.toInt(), "Màn hình chính", "Bố cục, số hàng × cột, đồng hồ, thanh tìm kiếm") { open("home") }
+        item("🎨", 0xFFFB8C00.toInt(), "Biểu tượng", "Kích thước, hình dạng, gói biểu tượng, cỡ chữ") { open("icons") }
+        item("⬇", 0xFF1E88E5.toInt(), "Đế", "Số ô, nền, kéo app vào/ra đế") { open("dock") }
+        item("▦", 0xFFFDD835.toInt(), "Ngăn ứng dụng", "Bố cục, chữ cái, app gần đây, ứng dụng ẩn") { open("drawer") }
+        item("👆", 0xFF3949AB.toInt(), "Cử chỉ", "Vuốt, chạm 2 lần, 2 ngón, chụm, tắt màn hình") { open("gestures") }
+        item("📰", 0xFFD81B60.toInt(), "Nguồn cấp và thông báo", "Trang Tin tức, chấm thông báo") { open("feed") }
+        item("💾", 0xFF43A047.toInt(), "Sao lưu và khôi phục", "Lưu bố cục ra file hoặc khôi phục lại") { open("backup") }
+        item("ℹ️", 0xFF546E7A.toInt(), "Giới thiệu", "COMFY Launcher V5 — gộp Microsoft Launcher và Nova") {
+            AlertDialog.Builder(this).setTitle("COMFY Launcher V5")
+                .setMessage("Launcher do bạn tự làm, lấy cảm hứng từ Microsoft Launcher và Nova Launcher.\n\nMã nguồn: github.com/Ruby1651/ComfyLauncher")
+                .setPositiveButton("OK", null).show()
+        }
+    }
 
-        section("Bố cục màn hình chính")
-        slider("Số cột", 3, 8, prefs.cols, { "$it cột" }) { prefs.cols = it }
-        slider("Số hàng", 3, 9, prefs.rows, { "$it hàng" }) { prefs.rows = it }
-        note("Mỗi trang có ${prefs.rows * prefs.cols} ô (${prefs.rows} hàng × ${prefs.cols} cột). Nhấn giữ icon rồi kéo vào ô nào cũng được; thả chồng lên icon khác để tạo thư mục.")
-        slider("Số ô trên thanh dock", 3, 7, prefs.dockMax, { "$it ô" }) { prefs.dockMax = it }
-        toggle("Nền mờ cho thanh dock", prefs.dockBg) { prefs.dockBg = it }
-        toggle("Hiện đồng hồ và ngày", prefs.showClock) { prefs.showClock = it }
+    // ---------------------------------------------------------------- màn hình chính
+
+    private fun buildHome() {
+        buildPreview()
+        section("Bố cục")
+        slider("Số cột", 3, 8, prefs.cols, { "$it" }, live = { prefs.cols = it; updatePreview() }) { prefs.cols = it }
+        slider("Số hàng", 3, 10, prefs.rows, { "$it" }) { prefs.rows = it }
+        note("Mỗi trang có ${prefs.rows * prefs.cols} ô. Nhấn giữ icon rồi kéo vào ô nào cũng được; thả chồng lên icon khác để tạo thư mục.")
+        toggle("Hiện tên ứng dụng và thư mục", prefs.labels) { prefs.labels = it; updatePreview() }
+        toggle("Khóa bố cục (không cho kéo, thêm, gỡ)", prefs.lockLayout) { prefs.lockLayout = it }
+        section("Đồng hồ và tìm kiếm")
+        toggle("Hiện đồng hồ", prefs.showClock) { prefs.showClock = it }
+        choice("Kiểu đồng hồ", arrayOf("Hai dòng (giống Microsoft Launcher)", "Một dòng"), prefs.clockStyle) { prefs.clockStyle = it }
         toggle("Hiện thanh tìm kiếm", prefs.showSearch) { prefs.showSearch = it }
-        toggle("Hiện tên ứng dụng ở màn hình chính", prefs.labels) { prefs.labels = it }
-        toggle("Khóa bố cục (không cho thêm, gỡ, dời icon)", prefs.lockLayout) { prefs.lockLayout = it }
+        section("Thư mục")
+        toggle("Mở thư mục toàn màn hình", prefs.folderFull) { prefs.folderFull = it }
+        note("Trang chính khi bấm phím Home: nhấn giữ chỗ trống → 🏠 Trang chính.")
+    }
 
-        section("Biểu tượng")
-        val preview = ImageView(this)
-        preview.setImageDrawable(applicationInfo.loadIcon(packageManager))
-        val pvBox = LinearLayout(this)
-        pvBox.gravity = Gravity.CENTER
-        pvBox.addView(preview, LinearLayout.LayoutParams(dp(prefs.iconSize), dp(prefs.iconSize)))
-        col.addView(pvBox, LinearLayout.LayoutParams(M, dp(96)))
-        slider("Cỡ biểu tượng", 32, 80, prefs.iconSize, { "$it" }, live = { v ->
-            preview.layoutParams = LinearLayout.LayoutParams(dp(v), dp(v))
-        }) { prefs.iconSize = it }
-        choice("Hình dạng biểu tượng", Icons.names, prefs.shape) { prefs.shape = it }
+    // ---------------------------------------------------------------- biểu tượng
+
+    private fun buildIcons() {
+        buildPreview()
+        section("Kích thước")
+        slider("Cỡ biểu tượng", 32, 80, prefs.iconSize, { "$it" }, live = { prefs.iconSize = it; updatePreview() }) { prefs.iconSize = it }
+        choice("Cỡ chữ", arrayOf("Nhỏ", "Trung bình", "Lớn"), prefs.labelSize) { prefs.labelSize = it }
+        section("Hình dạng")
+        shapePicker()
+        section("Gói biểu tượng")
         val packs = IconPack.installed(this)
         val packNames = arrayOf("Mặc định (không dùng gói)") + packs.map { it.second }.toTypedArray()
         val curPack = packs.indexOfFirst { it.first == prefs.iconPack }.let { if (it < 0) 0 else it + 1 }
@@ -116,64 +211,145 @@ class SettingsActivity : Activity() {
             prefs.iconPack = if (w == 0) "" else packs[w - 1].first
         }
         if (packs.isEmpty()) note("Chưa có gói biểu tượng nào. Tải một icon pack hỗ trợ Nova Launcher trên CH Play rồi chọn ở đây.")
+        note("Đổi biểu tượng riêng cho một app: nhấn giữ app → ✏️ Sửa → Đổi biểu tượng.")
+    }
 
-        section("Chấm thông báo")
-        toggle("Hiện chấm thông báo trên icon", prefs.dots) { prefs.dots = it }
-        val nOn = NotifService.enabled(this)
-        row(if (nOn) "✅ Quyền đọc thông báo: Đã bật" else "👉 Quyền đọc thông báo: Chưa bật",
-            if (nOn) "Chấm đỏ hiện khi app có thông báo chưa đọc" else "Chạm để bật — COMFY chỉ đếm số thông báo, không đọc nội dung") {
-            try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) {}
+    private fun shapePicker() {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.setPadding(0, dp(6), 0, dp(6))
+        val names = arrayOf("Máy", "Tròn", "Bo góc", "Góc nhọn", "Squircle", "Giọt nước")
+        for (i in names.indices) {
+            val b = LinearLayout(this)
+            b.orientation = LinearLayout.VERTICAL
+            b.gravity = Gravity.CENTER
+            b.setPadding(dp(2), dp(8), dp(2), dp(8))
+            if (i == prefs.shape) b.background = GradientDrawable().apply {
+                setColor(0x334F8CFF); cornerRadius = dp(12).toFloat(); setStroke(dp(1), BLUE)
+            }
+            val img = ImageView(this)
+            val base = applicationInfo.loadIcon(packageManager)
+            img.setImageDrawable(try { Icons.shaped(resources, base, i, dp(40)) } catch (e: Exception) { base })
+            b.addView(img, LinearLayout.LayoutParams(dp(40), dp(40)))
+            val t = TextView(this)
+            t.text = names[i]
+            t.textSize = 10f
+            t.setTextColor(Color.WHITE)
+            t.gravity = Gravity.CENTER
+            b.addView(t, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(4) })
+            b.setOnClickListener { prefs.shape = i; changed() }
+            row.addView(b, LinearLayout.LayoutParams(0, W, 1f))
         }
+        col.addView(row, LinearLayout.LayoutParams(M, W))
+    }
 
-        section("Ngăn ứng dụng")
-        slider("Số cột trong ngăn ứng dụng", 3, 7, prefs.drawerCols, { "$it cột" }) { prefs.drawerCols = it }
-        toggle("Hiện tên ứng dụng trong ngăn", prefs.drawerLabels) { prefs.drawerLabels = it }
-        note("Thanh chữ cái A–Z nằm bên trái ngăn ứng dụng: chạm hoặc kéo để nhảy tới ứng dụng theo tên.")
+    // ---------------------------------------------------------------- xem trước trực tiếp
 
-        section("Giao diện")
-        toggle("Giao diện tối (ngăn ứng dụng, thẻ tin)", prefs.dark) { prefs.dark = it }
-        toggle("Trang Tin tức (vuốt sang phải)", prefs.feed) { prefs.feed = it }
-        toggle("Ẩn thanh trạng thái", prefs.hideStatus) { prefs.hideStatus = it }
-        slider("Làm tối hình nền", 0, 80, prefs.dim, { "$it%" }) { prefs.dim = it }
-
-        section("Hình nền")
-        row("Chọn hình nền", "Ảnh của bạn hoặc hình nền hệ thống") {
-            try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền")) }
-            catch (e: Exception) {}
+    private fun buildPreview() {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.background = GradientDrawable().apply {
+            setColor(0x00000000); cornerRadius = dp(18).toFloat(); setStroke(dp(1), 0x44FFFFFF)
         }
-        row("Hình nền Bing hôm nay", "Ảnh đẹp mới mỗi ngày từ Bing") {
-            toast("Đang tải hình nền Bing…")
-            Tools.bingWallpaper(this) { ok -> toast(if (ok) "Đã đổi hình nền" else "Không tải được, kiểm tra mạng") }
-        }
+        box.setPadding(dp(8), dp(14), dp(8), dp(14))
+        col.addView(box, LinearLayout.LayoutParams(M, W).apply { bottomMargin = dp(6) })
+        preview = box
+        updatePreview()
+    }
 
-        section("Cử chỉ")
-        choice("Vuốt lên", Actions.names, prefs.gUp) { prefs.gUp = it }
-        choice("Vuốt xuống", Actions.names, prefs.gDown) { prefs.gDown = it }
-        choice("Chạm 2 lần", Actions.names, prefs.gDouble) { prefs.gDouble = it }
+    private fun updatePreview() {
+        val box = preview ?: return
+        box.removeAllViews()
+        val cols = prefs.cols
+        val size = dp(prefs.iconSize)
+        for (r in 0 until 2) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            for (c in 0 until cols) {
+                val cell = LinearLayout(this)
+                cell.orientation = LinearLayout.VERTICAL
+                cell.gravity = Gravity.CENTER
+                val a = sampleIcons.getOrNull(r * cols + c)
+                val img = ImageView(this)
+                if (a != null) img.setImageDrawable(try { Icons.shaped(resources, a.icon, prefs.shape, size) } catch (e: Exception) { a.icon })
+                cell.addView(img, LinearLayout.LayoutParams(size.coerceAtMost(dp(64)), size.coerceAtMost(dp(64))))
+                if (prefs.labels && a != null) {
+                    val t = TextView(this)
+                    t.text = a.label
+                    t.textSize = 10f
+                    t.maxLines = 1
+                    t.setTextColor(Color.WHITE)
+                    t.gravity = Gravity.CENTER
+                    t.setShadowLayer(6f, 0f, 1f, 0x99000000.toInt())
+                    cell.addView(t, LinearLayout.LayoutParams(M, W))
+                }
+                row.addView(cell, LinearLayout.LayoutParams(0, W, 1f).apply { topMargin = dp(6) })
+            }
+            box.addView(row, LinearLayout.LayoutParams(M, W))
+        }
+    }
+
+    // ---------------------------------------------------------------- đế
+
+    private fun buildDock() {
+        slider("Số ô trên đế", 3, 7, prefs.dockMax, { "$it ô" }) { prefs.dockMax = it }
+        toggle("Nền mờ cho đế", prefs.dockBg) { prefs.dockBg = it }
+        note("Kéo app từ màn hình chính hoặc ngăn ứng dụng thả xuống đế để thêm; kéo app trên đế ra màn hình chính để bỏ ra.")
+    }
+
+    // ---------------------------------------------------------------- ngăn ứng dụng
+
+    private fun buildDrawer() {
+        slider("Số cột", 3, 7, prefs.drawerCols, { "$it cột" }) { prefs.drawerCols = it }
+        toggle("Hiện tên ứng dụng", prefs.drawerLabels) { prefs.drawerLabels = it }
+        toggle("Hiện hàng ứng dụng gần đây", prefs.drawerRecent) { prefs.drawerRecent = it }
+        choice("Sắp xếp", arrayOf("Theo tên (A–Z)", "Hay dùng nhất"), prefs.drawerSort) { prefs.drawerSort = it }
+        choice("Thanh chữ cái", arrayOf("Bên phải (giống Microsoft)", "Bên trái"), if (prefs.scrubLeft) 1 else 0) { prefs.scrubLeft = it == 1 }
+        section("Ứng dụng ẩn")
+        item("🙈", 0xFF6D4C41.toInt(), "Ứng dụng đã ẩn", "${prefs.hidden.size} ứng dụng — chạm để chọn") { hiddenDialog() }
+        item("🧹", 0xFF757575.toInt(), "Xóa thống kê \"hay dùng\" và \"gần đây\"", "Làm mới danh sách") {
+            val e = prefs.sp.edit()
+            prefs.sp.all.keys.filter { it.startsWith("c_") }.forEach { e.remove(it) }
+            e.remove("recent")
+            e.apply(); prefs.bump(); toast("Đã xóa")
+        }
+    }
+
+    // ---------------------------------------------------------------- cử chỉ
+
+    private fun buildGestures() {
+        choice("Trượt nhanh lên trên", Actions.names, prefs.gUp) { prefs.gUp = it }
+        choice("Trượt nhanh xuống", Actions.names, prefs.gDown) { prefs.gDown = it }
+        choice("Nhấn đúp", Actions.names, prefs.gDouble) { prefs.gDouble = it }
+        choice("Trượt lên bằng hai ngón tay", Actions.names, prefs.gTwoUp) { prefs.gTwoUp = it }
+        choice("Trượt xuống bằng hai ngón tay", Actions.names, prefs.gTwoDown) { prefs.gTwoDown = it }
+        choice("Chụm vào", Actions.names, prefs.gPinchIn) { prefs.gPinchIn = it }
+        choice("Kéo ra (mở hai ngón)", Actions.names, prefs.gPinchOut) { prefs.gPinchOut = it }
+
+        section("Tắt màn hình")
         val methods = arrayOf(
             "Hẹn giờ tắt màn hình (giữ vân tay, app ngân hàng) — khuyên dùng",
             "Quản trị thiết bị (tắt ngay, có thể mất vân tay lần mở kế tiếp)"
         )
-        choice("Cách tắt màn hình khi chạm 2 lần", methods, prefs.lockMethod) { prefs.lockMethod = it }
+        choice("Cách tắt màn hình", methods, prefs.lockMethod) { prefs.lockMethod = it }
         if (prefs.lockMethod == 0) {
             val can = Settings.System.canWrite(this)
-            row(if (can) "✅ Quyền \"Sửa đổi cài đặt hệ thống\": Đã bật" else "👉 Quyền \"Sửa đổi cài đặt hệ thống\": Chưa bật",
-                if (can) "Máy sẽ tự tắt màn hình sau vài giây khi bạn chạm 2 lần" else "Chạm để bật — không phải Trợ năng, không ảnh hưởng ngân hàng") {
-                try {
-                    startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$packageName")))
-                } catch (e: Exception) { toast("Máy không hỗ trợ") }
+            item(if (can) "✅" else "👉", 0xFF00897B.toInt(),
+                "Quyền \"Sửa đổi cài đặt hệ thống\": " + if (can) "Đã bật" else "Chưa bật",
+                if (can) "Máy tự tắt màn hình sau vài giây khi chạm 2 lần" else "Chạm để bật — không phải Trợ năng") {
+                try { startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))) }
+                catch (e: Exception) { toast("Máy không hỗ trợ") }
             }
-            note("Màn hình tắt theo kiểu \"hết thời gian chờ\" nên thường mất 1–10 giây tùy máy. Mở khóa bằng vân tay như bình thường.")
         }
         val on = try { dpm.isAdminActive(admin) } catch (e: Exception) { false }
         if (on) {
-            row("🔒 Quyền Quản trị thiết bị: Đang bật", "Chạm để tắt (cần tắt trước khi gỡ COMFY)") {
+            item("🔒", 0xFFC62828.toInt(), "Quản trị thiết bị: Đang bật", "Chạm để tắt (cần tắt trước khi gỡ COMFY)") {
                 try { dpm.removeActiveAdmin(admin) } catch (e: Exception) {}
                 toast("Đã tắt quyền")
-                window.decorView.postDelayed({ build() }, 400)
+                window.decorView.postDelayed({ build(true) }, 400)
             }
         } else if (prefs.lockMethod == 1) {
-            row("🔒 Quyền Quản trị thiết bị: Chưa bật", "Chạm để bật") {
+            item("🔒", 0xFFC62828.toInt(), "Quản trị thiết bị: Chưa bật", "Chạm để bật") {
                 try {
                     startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                         .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
@@ -182,39 +358,141 @@ class SettingsActivity : Activity() {
                 } catch (e: Exception) { toast("Máy không hỗ trợ") }
             }
         }
-        note("Nhấn giữ chỗ trống: menu nhanh (chọn nhiều, tạo thư mục, thêm/xóa trang). Nhấn giữ icon rồi kéo để di chuyển, giữ ở mép màn hình để sang trang khác, thả vào giữa icon khác để tạo thư mục.")
-
-        section("Ứng dụng")
-        row("Ứng dụng đã ẩn", "${prefs.hidden.size} ứng dụng — chạm để chọn") { hiddenDialog() }
-        row("Xóa thống kê \"hay dùng\"", "Làm mới danh sách ứng dụng hay dùng") {
-            val e = prefs.sp.edit()
-            prefs.sp.all.keys.filter { it.startsWith("c_") }.forEach { e.remove(it) }
-            e.apply(); prefs.bump(); toast("Đã xóa")
-        }
-
-        setContentView(sv)
-        sv.post { sv.scrollTo(0, keepY) }
+        note("Nhấn giữ chỗ trống hoặc chụm 2 ngón để vào chế độ tổng quan: thêm/xóa trang, đặt trang chính, thêm tiện ích, đổi hình nền.")
     }
+
+    // ---------------------------------------------------------------- chủ đề
+
+    private fun buildTheme() {
+        item("🖼", 0xFFE53935.toInt(), "Chọn hình nền", "Ảnh của bạn hoặc hình nền hệ thống") {
+            try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền")) } catch (e: Exception) {}
+        }
+        item("🌄", 0xFF00ACC1.toInt(), "Hình nền Bing hôm nay", "Ảnh đẹp mới mỗi ngày từ Bing") {
+            toast("Đang tải hình nền Bing…")
+            Tools.bingWallpaper(this) { ok -> toast(if (ok) "Đã đổi hình nền" else "Không tải được, kiểm tra mạng") }
+        }
+        slider("Làm tối hình nền", 0, 80, prefs.dim, { "$it%" }) { prefs.dim = it }
+        section("Chủ đề")
+        choice("Chế độ", arrayOf("Tối", "Sáng"), if (prefs.dark) 0 else 1) { prefs.dark = it == 0 }
+        toggle("Ẩn thanh trạng thái", prefs.hideStatus) { prefs.hideStatus = it }
+    }
+
+    // ---------------------------------------------------------------- nguồn cấp
+
+    private fun buildFeed() {
+        toggle("Trang Tin tức (vuốt sang phải)", prefs.feed) { prefs.feed = it }
+        note("Trang Tin tức có thời tiết, bụi mịn PM2.5, ứng dụng hay dùng, việc cần làm và ghi chú.")
+        section("Chấm thông báo")
+        toggle("Hiện chấm thông báo trên biểu tượng", prefs.dots) { prefs.dots = it }
+        val nOn = NotifService.enabled(this)
+        item(if (nOn) "✅" else "👉", 0xFFF4511E.toInt(), "Quyền đọc thông báo: " + if (nOn) "Đã bật" else "Chưa bật",
+            "COMFY chỉ đếm số thông báo, không đọc nội dung") {
+            try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) {}
+        }
+    }
+
+    // ---------------------------------------------------------------- sao lưu
+
+    private fun buildBackup() {
+        item("💾", 0xFF43A047.toInt(), "Sao lưu", "Lưu toàn bộ bố cục và cài đặt ra một file") {
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/json")
+                    .putExtra(Intent.EXTRA_TITLE, "COMFY-backup-V5.json"), REQ_EXPORT)
+            } catch (e: Exception) { toast("Máy không hỗ trợ") }
+        }
+        item("📂", 0xFF1E88E5.toInt(), "Khôi phục", "Chọn file sao lưu để khôi phục bố cục") {
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*"), REQ_IMPORT)
+            } catch (e: Exception) { toast("Máy không hỗ trợ") }
+        }
+        note("Widget không khôi phục được (Android cấp lại mã mới) — bạn chỉ cần thêm lại widget sau khi khôi phục.")
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK) return
+        try {
+            if (requestCode == REQ_EXPORT) {
+                val js = JSONObject()
+                for ((k, v) in prefs.sp.all) {
+                    if (k == "savedTimeout") continue
+                    val o = JSONObject()
+                    when (v) {
+                        is Int -> { o.put("t", "i"); o.put("v", v) }
+                        is Boolean -> { o.put("t", "b"); o.put("v", v) }
+                        is String -> { o.put("t", "s"); o.put("v", v) }
+                        is Long -> { o.put("t", "l"); o.put("v", v) }
+                        is Float -> { o.put("t", "f"); o.put("v", v.toDouble()) }
+                        is Set<*> -> { o.put("t", "set"); o.put("v", JSONArray(v.map { it.toString() })) }
+                        else -> continue
+                    }
+                    js.put(k, o)
+                }
+                contentResolver.openOutputStream(uri)?.use { it.write(js.toString(1).toByteArray()) }
+                toast("Đã sao lưu")
+            } else if (requestCode == REQ_IMPORT) {
+                val text = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return
+                val js = JSONObject(text)
+                val e = prefs.sp.edit()
+                e.clear()
+                for (k in js.keys()) {
+                    val o = js.getJSONObject(k)
+                    when (o.getString("t")) {
+                        "i" -> e.putInt(k, o.getInt("v"))
+                        "b" -> e.putBoolean(k, o.getBoolean("v"))
+                        "s" -> {
+                            var s = o.getString("v")
+                            // bỏ widget cũ (mã widget không còn hợp lệ)
+                            if (k.startsWith("g_")) s = s.split("\n").filter { !it.contains("|w:") }.joinToString("\n")
+                            e.putString(k, s)
+                        }
+                        "l" -> e.putLong(k, o.getLong("v"))
+                        "f" -> e.putFloat(k, o.getDouble("v").toFloat())
+                        "set" -> {
+                            val a = o.getJSONArray("v")
+                            e.putStringSet(k, (0 until a.length()).map { a.getString(it) }.toHashSet())
+                        }
+                    }
+                }
+                e.putInt("ver", (js.optJSONObject("ver")?.optInt("v") ?: 0) + 100)
+                e.apply()
+                toast("Đã khôi phục — bấm phím Home để xem")
+            }
+        } catch (ex: Exception) {
+            toast("Không đọc/ghi được file")
+        }
+    }
+
+    // ---------------------------------------------------------------- khối giao diện
 
     private fun changed() {
         prefs.bump()
-        build()
+        build(true)
     }
 
     private fun section(t: String) {
         val v = TextView(this)
-        v.text = t.uppercase()
+        v.text = t
         v.textSize = 13f
         v.setTextColor(BLUE)
         v.typeface = Typeface.DEFAULT_BOLD
-        col.addView(v, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(24); bottomMargin = dp(4) })
+        col.addView(v, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(20); bottomMargin = dp(4) })
     }
 
     private fun note(t: String) {
         val v = TextView(this)
         v.text = t
         v.textSize = 13f
-        v.alpha = 0.7f
+        v.setTextColor(Color.WHITE)
+        v.alpha = 0.6f
         col.addView(v, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(6); bottomMargin = dp(6) })
     }
 
@@ -224,13 +502,37 @@ class SettingsActivity : Activity() {
         a.recycle()
     }
 
+    /** Một mục kiểu Microsoft: biểu tượng tròn màu + tiêu đề + mô tả. */
+    private fun item(icon: String, color: Int, title: String, sub: String, click: () -> Unit) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.HORIZONTAL
+        box.gravity = Gravity.CENTER_VERTICAL
+        box.setPadding(dp(4), dp(12), dp(4), dp(12))
+        ripple(box)
+        val ic = TextView(this)
+        ic.text = icon
+        ic.textSize = 16f
+        ic.gravity = Gravity.CENTER
+        ic.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+        box.addView(ic, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val texts = LinearLayout(this)
+        texts.orientation = LinearLayout.VERTICAL
+        texts.setPadding(dp(16), 0, 0, 0)
+        val t = TextView(this); t.text = title; t.textSize = 16f; t.setTextColor(Color.WHITE)
+        val s = TextView(this); s.text = sub; s.textSize = 13f; s.setTextColor(Color.WHITE); s.alpha = 0.6f
+        texts.addView(t); texts.addView(s)
+        box.addView(texts, LinearLayout.LayoutParams(0, W, 1f))
+        box.setOnClickListener { click() }
+        col.addView(box, LinearLayout.LayoutParams(M, W))
+    }
+
     private fun row(title: String, sub: String, click: () -> Unit) {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.setPadding(dp(4), dp(12), dp(4), dp(12))
         ripple(box)
-        val t = TextView(this); t.text = title; t.textSize = 16f
-        val s = TextView(this); s.text = sub; s.textSize = 13f; s.alpha = 0.7f
+        val t = TextView(this); t.text = title; t.textSize = 16f; t.setTextColor(Color.WHITE)
+        val s = TextView(this); s.text = sub; s.textSize = 13f; s.setTextColor(BLUE)
         box.addView(t); box.addView(s)
         box.setOnClickListener { click() }
         col.addView(box, LinearLayout.LayoutParams(M, W))
@@ -240,6 +542,7 @@ class SettingsActivity : Activity() {
         val sw = Switch(this)
         sw.text = title
         sw.textSize = 16f
+        sw.setTextColor(Color.WHITE)
         sw.isChecked = value
         sw.setPadding(dp(4), dp(12), dp(4), dp(12))
         sw.setOnCheckedChangeListener { _, c -> set(c); prefs.bump() }
@@ -253,17 +556,26 @@ class SettingsActivity : Activity() {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.setPadding(dp(4), dp(10), dp(4), dp(6))
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
         val t = TextView(this)
         t.textSize = 16f
-        t.text = "$title: ${fmt(value)}"
+        t.setTextColor(Color.WHITE)
+        t.text = title
+        val v = TextView(this)
+        v.textSize = 15f
+        v.setTextColor(BLUE)
+        v.text = fmt(value)
+        head.addView(t, LinearLayout.LayoutParams(0, W, 1f))
+        head.addView(v)
         val sb = SeekBar(this)
         sb.min = min
         sb.max = max
         sb.progress = value.coerceIn(min, max)
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                t.text = "$title: ${fmt(p)}"
-                live?.invoke(p)
+                v.text = fmt(p)
+                if (fromUser) live?.invoke(p)
             }
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {
@@ -271,8 +583,8 @@ class SettingsActivity : Activity() {
                 prefs.bump()
             }
         })
-        box.addView(t)
-        box.addView(sb, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(4) })
+        box.addView(head)
+        box.addView(sb, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(6) })
         col.addView(box, LinearLayout.LayoutParams(M, W))
     }
 

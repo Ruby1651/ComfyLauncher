@@ -19,6 +19,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -34,48 +36,123 @@ import kotlin.math.pow
 import kotlin.math.sign
 import kotlin.math.sin
 
-/** Khung nhận cử chỉ: vuốt lên, vuốt xuống, chạm 2 lần, nhấn giữ chỗ trống. */
+/**
+ * Khung nhận cử chỉ: vuốt lên/xuống (có thể "theo ngón tay"), chạm 1 lần, chạm 2 lần,
+ * nhấn giữ chỗ trống, vuốt 2 ngón lên/xuống, chụm vào / mở ra.
+ */
 class GestureFrame(ctx: Context) : FrameLayout(ctx) {
     var swipeUpAction: (() -> Unit)? = null
     var swipeDownAction: (() -> Unit)? = null
     var doubleTapAction: (() -> Unit)? = null
     var longPressAction: (() -> Unit)? = null
+    var tapAction: (() -> Unit)? = null
     var downAction: (() -> Unit)? = null
+    var twoUpAction: (() -> Unit)? = null
+    var twoDownAction: (() -> Unit)? = null
+    var pinchInAction: (() -> Unit)? = null
+    var pinchOutAction: (() -> Unit)? = null
     var doubleTapAllowed: () -> Boolean = { true }
     var interceptUp: () -> Boolean = { true }
     var interceptDown: () -> Boolean = { true }
 
+    /** Theo ngón tay: bật cho hướng lên/xuống; trackMove nhận độ dời dy từ lúc chạm; trackEnd nhận vận tốc. */
+    var trackUpEnabled: () -> Boolean = { false }
+    var trackDownEnabled: () -> Boolean = { false }
+    var trackMove: ((Float) -> Unit)? = null
+    var trackEnd: ((Float) -> Unit)? = null
+
     private var downX = 0f
     private var downY = 0f
     private var fired = false
-    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop * 2.5f
+    private var tracking = false
+    private var multi = false
+    private var twoStartY = 0f
+    private var twoFired = false
+    private var scaleAcc = 1f
+    private var vt: VelocityTracker? = null
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop * 2f
 
     private val detector = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (!doubleTapAllowed()) return false
+            if (multi || !doubleTapAllowed()) return false
             doubleTapAction?.invoke()
             return doubleTapAction != null
         }
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            tapAction?.invoke()
+            return tapAction != null
+        }
         override fun onLongPress(e: MotionEvent) {
-            if (!fired) longPressAction?.invoke()
+            if (!fired && !multi) longPressAction?.invoke()
         }
     })
 
+    private val scaleDet = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
+            scaleAcc = 1f
+            return pinchInAction != null || pinchOutAction != null
+        }
+        override fun onScale(d: ScaleGestureDetector): Boolean {
+            scaleAcc *= d.scaleFactor
+            if (!twoFired) {
+                if (scaleAcc < 0.72f) { twoFired = true; pinchInAction?.invoke() }
+                else if (scaleAcc > 1.4f) { twoFired = true; pinchOutAction?.invoke() }
+            }
+            return true
+        }
+    })
+
+    private fun hasMulti() = twoUpAction != null || twoDownAction != null || pinchInAction != null || pinchOutAction != null
+
+    private fun avgY(ev: MotionEvent): Float {
+        var sum = 0f
+        for (i in 0 until ev.pointerCount) sum += ev.getY(i)
+        return sum / ev.pointerCount
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) downAction?.invoke()
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downAction?.invoke()
+                vt?.recycle()
+                vt = VelocityTracker.obtain()
+                multi = false; twoFired = false; tracking = false; scaleAcc = 1f
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (ev.pointerCount == 2 && hasMulti()) {
+                multi = true
+                twoStartY = avgY(ev)
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+        }
+        vt?.addMovement(ev)
         detector.onTouchEvent(ev)
+        if (hasMulti()) scaleDet.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
     }
 
+    private fun checkTwo(ev: MotionEvent): Boolean {
+        if (twoFired || ev.pointerCount < 2) return true
+        val d = avgY(ev) - twoStartY
+        if (abs(scaleAcc - 1f) < 0.12f && abs(d) > slop * 2.5f) {
+            twoFired = true
+            if (d < 0) twoUpAction?.invoke() else twoDownAction?.invoke()
+        }
+        return true
+    }
+
     private fun check(ev: MotionEvent): Boolean {
+        if (multi) return checkTwo(ev)
+        if (tracking) return true
         val dx = ev.x - downX
         val dy = ev.y - downY
         if (!fired && abs(dy) > slop && abs(dy) > abs(dx) * 1.3f) {
-            if (dy < 0 && swipeUpAction != null && interceptUp()) {
-                fired = true; swipeUpAction?.invoke(); return true
+            if (dy < 0 && interceptUp()) {
+                if (trackMove != null && trackUpEnabled()) { fired = true; tracking = true; return true }
+                if (swipeUpAction != null) { fired = true; swipeUpAction?.invoke(); return true }
             }
-            if (dy > 0 && swipeDownAction != null && interceptDown()) {
-                fired = true; swipeDownAction?.invoke(); return true
+            if (dy > 0 && interceptDown()) {
+                if (trackMove != null && trackDownEnabled()) { fired = true; tracking = true; return true }
+                if (swipeDownAction != null) { fired = true; swipeDownAction?.invoke(); return true }
             }
         }
         return false
@@ -84,6 +161,7 @@ class GestureFrame(ctx: Context) : FrameLayout(ctx) {
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downX = ev.x; downY = ev.y; fired = false }
+            MotionEvent.ACTION_POINTER_DOWN -> return multi
             MotionEvent.ACTION_MOVE -> return check(ev)
         }
         return false
@@ -92,7 +170,16 @@ class GestureFrame(ctx: Context) : FrameLayout(ctx) {
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downX = ev.x; downY = ev.y; fired = false }
-            MotionEvent.ACTION_MOVE -> check(ev)
+            MotionEvent.ACTION_MOVE -> {
+                if (tracking) trackMove?.invoke(ev.y - downY) else check(ev)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (tracking) {
+                    vt?.computeCurrentVelocity(1000)
+                    trackEnd?.invoke(vt?.yVelocity ?: 0f)
+                    tracking = false
+                }
+            }
         }
         return true
     }

@@ -27,6 +27,12 @@
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
         </intent>
         <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
             <action android:name="org.adw.launcher.THEMES" />
         </intent>
         <intent>

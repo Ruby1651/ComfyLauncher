@@ -41,6 +41,19 @@ class Prefs(ctx: Context) {
     var gUp by IntP("gUp", 1)
     var gDown by IntP("gDown", 2)
     var gDouble by IntP("gDouble", 3)
+    var gTwoUp by IntP("gTwoUp", 0)
+    var gTwoDown by IntP("gTwoDown", 10)
+    var gPinchIn by IntP("gPinchIn", 8)
+    var gPinchOut by IntP("gPinchOut", 0)
+
+    // Giao diện kiểu Microsoft Launcher
+    var clockStyle by IntP("clockStyle", 0)      // 0 = 2 dòng, 1 = 1 dòng
+    var labelSize by IntP("labelSize", 1)        // 0 nhỏ, 1 trung bình, 2 lớn
+    var drawerSort by IntP("drawerSort", 0)      // 0 A–Z, 1 hay dùng
+    var scrubLeft by BoolP("scrubLeft", false)
+    var drawerRecent by BoolP("drawerRecent", true)
+    var folderFull by BoolP("folderFull", true)
+    var homePage by IntP("homePage", 0)
 
     var pages by IntP("pages", 1)
     /** 0 = hẹn giờ tắt màn hình (giữ vân tay, ngân hàng), 1 = quản trị thiết bị */
@@ -79,6 +92,21 @@ class Prefs(ctx: Context) {
     fun folderName(id: String): String = sp.getString("fn_$id", null) ?: "Thư mục"
     fun setFolderName(id: String, n: String) { sp.edit().putString("fn_$id", n).apply() }
 
+    /** Biểu tượng riêng cho từng app: "" = theo cài đặt chung, "-" = icon gốc, còn lại = gói icon. */
+    fun iconFor(key: String): String = sp.getString("icon_$key", "") ?: ""
+    fun setIconFor(key: String, pkg: String) {
+        val e = sp.edit()
+        if (pkg.isEmpty()) e.remove("icon_$key") else e.putString("icon_$key", pkg)
+        e.apply()
+    }
+
+    fun pushRecent(key: String) {
+        val l = list("recent")
+        l.remove(key)
+        l.add(0, key)
+        setList("recent", l.take(10))
+    }
+
     fun count(key: String) = sp.getInt("c_$key", 0)
     fun inc(key: String) { sp.edit().putInt("c_$key", count(key) + 1).apply() }
 
@@ -96,6 +124,9 @@ object Actions {
         "Tìm ứng dụng",
         "Cài đặt COMFY",
         "Cài đặt điện thoại",
-        "Mở cài đặt nhanh"
+        "Mở cài đặt nhanh",
+        "Chế độ tổng quan",
+        "Mở trang Tin tức",
+        "Xem ứng dụng đã ẩn"
     )
 }
