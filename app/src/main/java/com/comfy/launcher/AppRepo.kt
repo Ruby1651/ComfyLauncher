@@ -20,7 +20,8 @@ class AppInfo(
     val user: UserHandle,
     val icon: Drawable,
     val key: String,
-    val folderId: String? = null
+    val folderId: String? = null,
+    val cat: String? = null
 ) {
     val search: String = AppRepo.normalize(label)
 
@@ -63,7 +64,8 @@ object AppRepo {
                 }
                 val icon = packIcon ?: try { Icons.shaped(ctx.resources, raw, shape, iconPx) } catch (e: Exception) { raw }
                 val label = prefs.customName(key) ?: a.label.toString()
-                out.add(AppInfo(label, a.componentName, user, icon, key))
+                val cat = try { Categories.of(a.componentName.packageName, label, a.applicationInfo) } catch (e: Exception) { null }
+                out.add(AppInfo(label, a.componentName, user, icon, key, null, cat))
             }
         }
         val col = Collator.getInstance(Locale("vi"))

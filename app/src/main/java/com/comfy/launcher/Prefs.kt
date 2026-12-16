@@ -54,6 +54,9 @@ class Prefs(ctx: Context) {
     var drawerRecent by BoolP("drawerRecent", true)
     var folderFull by BoolP("folderFull", true)
     var homePage by IntP("homePage", 0)
+    var folderShape by IntP("folderShape", -1)   // -1 = giống hình biểu tượng
+    var folderBg by IntP("folderBg", 0)          // 0 mờ sáng, 1 tối
+    var autoGrouped by BoolP("autoGrouped6", false)
 
     var pages by IntP("pages", 1)
     /** 0 = hẹn giờ tắt màn hình (giữ vân tay, ngân hàng), 1 = quản trị thiết bị */
@@ -126,7 +129,7 @@ object Actions {
         "Cài đặt điện thoại",
         "Mở cài đặt nhanh",
         "Chế độ tổng quan",
-        "Mở trang Tin tức",
+        "Thêm tiện ích (widget)",
         "Xem ứng dụng đã ẩn"
     )
 }

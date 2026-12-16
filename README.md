@@ -1,6 +1,15 @@
-# COMFY Launcher — V5
+# COMFY Launcher — V6
 
 Launcher Android lấy cảm hứng từ Microsoft Launcher.
+
+## Mới trong V6
+- **Kho tiện ích (widget)** nhóm theo app, có ảnh xem trước và kích thước ô.
+- Ngăn ứng dụng **bám đúng vị trí ngón tay** khi vuốt lên.
+- **Tự gom app liên quan** (Ngân hàng & Ví, Mạng xã hội, Mua sắm, Giải trí, Âm nhạc, Ảnh & Camera, Bản đồ & Di chuyển, Văn phòng, Tiện ích, Trò chơi…) thành thư mục ngoài màn hình chính.
+- Tạo thư mục sẽ **tự đặt tên theo nhóm** và **gợi ý app cùng nhóm**; trong thư mục có hàng gợi ý chạm để thêm.
+- **Hình dạng & nền thư mục** tùy chỉnh, mặc định đồng bộ với hình biểu tượng.
+- Bỏ trang Tin tức và hình nền Bing.
+- **Bộ icon nét mảnh tự vẽ, đồng bộ** cho cài đặt, menu, chế độ tổng quan, thanh tìm kiếm.
 
 ## Mới trong V5
 - Kéo app ra khỏi ngăn ứng dụng bằng **một tay** (menu nổi nằm trong launcher, kéo là menu và ngăn tự đóng).
@@ -54,7 +63,7 @@ Launcher Android lấy cảm hứng từ Microsoft Launcher.
 1. Tạo repo mới trên GitHub, ví dụ `ComfyLauncher`.
 2. Tải toàn bộ nội dung thư mục này lên repo (giữ nguyên thư mục `.github`).
 3. Vào tab **Actions** → đợi "Build COMFY Launcher APK" chạy xong (dấu ✅).
-4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V5` → giải nén ra file APK → cài lên điện thoại.
+4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V6` → giải nén ra file APK → cài lên điện thoại.
 
 ## Sau khi cài
 1. Mở app **COMFY Launcher** (biểu tượng chú lừa) → bấm "Đặt COMFY làm launcher mặc định" → chọn COMFY Launcher.

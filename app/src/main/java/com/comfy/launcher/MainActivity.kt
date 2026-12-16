@@ -214,7 +214,6 @@ class MainActivity : Activity() {
             buildUi(currentPage())
             if (iconsVer != iconKey()) reload() else bindApps()
         } else refreshBadges()
-        if (prefs.feed && SystemClock.elapsedRealtime() - weatherAt > 30 * 60 * 1000L) requestWeather(false)
     }
 
     override fun onDestroy() {
@@ -249,11 +248,6 @@ class MainActivity : Activity() {
             drawer.visibility == View.VISIBLE -> closeDrawer()
             pager.currentItem != homeStart + prefs.homePage -> pager.setCurrentItem(homeStart + prefs.homePage.coerceIn(0, model.pageCount() - 1), true)
         }
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_LOC) requestWeather(false)
     }
 
     @Deprecated("Deprecated in Java")
@@ -395,6 +389,14 @@ class MainActivity : Activity() {
                 list.forEach { appMap[it.key] = it }
                 ensureDefaults()
                 bindApps()
+                if (!prefs.autoGrouped) {
+                    prefs.autoGrouped = true
+                    val g = suggestGroups()
+                    if (g.isNotEmpty()) {
+                        applyGroups(g)
+                        toast("Đã tự gom app liên quan thành ${g.size} thư mục. Nhấn giữ chỗ trống → Tự gom để làm lại.")
+                    }
+                }
             }
         }
     }
@@ -440,8 +442,9 @@ class MainActivity : Activity() {
         val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = 0x55FFFFFF
-        c.drawPath(Icons.path(if (prefs.shape == 0) 2 else prefs.shape, px.toFloat()), paint)
+        paint.color = if (prefs.folderBg == 1) 0xCC202227.toInt() else 0x55FFFFFF
+        val fs = if (prefs.folderShape >= 1) prefs.folderShape else if (prefs.shape == 0) 2 else prefs.shape
+        c.drawPath(Icons.path(fs, px.toFloat()), paint)
         val cell = px * 0.34f
         val gap = px * 0.07f
         val start = (px - cell * 2 - gap) / 2f
@@ -464,7 +467,6 @@ class MainActivity : Activity() {
         bindDock()
         buildDots()
         filterDrawer()
-        refreshFrequent()
     }
 
     private fun bindPage(p: Int) {
@@ -524,8 +526,8 @@ class MainActivity : Activity() {
             haptic(f)
             if (!prefs.lockLayout) startDrag(listOf(key), f, false, false, null)
             showPopup(f, emptyList(), listOfNotNull(
-                if (!prefs.lockLayout) PopAction("↔", "Kích thước") { resizeWidget(key) } else null,
-                PopAction("🗑", "Xóa widget") { removeWidget(id, key) }
+                if (!prefs.lockLayout) PopAction("resize", "Kích thước") { resizeWidget(key) } else null,
+                PopAction("trash", "Xóa widget") { removeWidget(id, key) }
             ))
         }
         widgetViews[id] = f
@@ -588,7 +590,7 @@ class MainActivity : Activity() {
         val lets = ArrayList<Pair<String, Int>>()
         if (q.isEmpty() && prefs.drawerRecent) {
             val rec = prefs.list("recent").mapNotNull { appMap[it] }.filter { it.key !in prefs.hidden }.take(cols)
-            if (rec.isNotEmpty()) rows.add(DRow("🕘", rec))
+            if (rec.isNotEmpty()) rows.add(DRow("@recent", rec))
         }
         if (q.isNotEmpty() || prefs.drawerSort == 1) {
             list.chunked(cols).forEach { rows.add(DRow("", it)) }
@@ -605,7 +607,7 @@ class MainActivity : Activity() {
         }
         ad.rows = rows
         if (raw.isNotEmpty() && list.isEmpty()) {
-            webRow.text = "🌐  Tìm trên web: \"$raw\""
+            webRow.text = "Tìm trên web: \"$raw\""
             webRow.visibility = View.VISIBLE
         } else webRow.visibility = View.GONE
         letters = lets.distinctBy { it.first }
@@ -677,10 +679,10 @@ class MainActivity : Activity() {
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.background = round(if (dark) 0xFF2A2B30.toInt() else 0xFFFFFFFF.toInt(), 26)
         bar.setPadding(dp(14), 0, dp(4), 0)
-        val mag = TextView(this)
-        mag.text = "🔍"
-        mag.textSize = 15f
-        bar.addView(mag)
+        val mag = ImageView(this)
+        mag.setImageDrawable(LineIcon("search", fg))
+        mag.alpha = 0.8f
+        bar.addView(mag, LinearLayout.LayoutParams(dp(20), dp(20)))
         search = EditText(this)
         search.hint = "Tìm kiếm"
         search.setSingleLine(true)
@@ -701,19 +703,16 @@ class MainActivity : Activity() {
             true
         }
         bar.addView(search, LinearLayout.LayoutParams(0, WRAP, 1f))
-        val mic = TextView(this)
-        mic.text = "🎤"
-        mic.textSize = 17f
-        mic.setPadding(dp(10), dp(8), dp(10), dp(8))
+        val mic = ImageView(this)
+        mic.setImageDrawable(LineIcon("mic", fg))
+        mic.setPadding(dp(10), dp(10), dp(10), dp(10))
         mic.setOnClickListener { voiceSearch() }
-        bar.addView(mic)
-        val more = TextView(this)
-        more.text = "⋮"
-        more.textSize = 20f
-        more.setTextColor(fg)
-        more.setPadding(dp(10), dp(4), dp(12), dp(4))
+        bar.addView(mic, LinearLayout.LayoutParams(dp(42), dp(42)))
+        val more = ImageView(this)
+        more.setImageDrawable(LineIcon("more", fg))
+        more.setPadding(dp(10), dp(10), dp(10), dp(10))
         more.setOnClickListener { drawerMenu(more) }
-        bar.addView(more)
+        bar.addView(more, LinearLayout.LayoutParams(dp(42), dp(42)))
         col.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP).apply { leftMargin = dp(4); rightMargin = dp(4) })
 
         webRow = TextView(this)
@@ -772,12 +771,12 @@ class MainActivity : Activity() {
 
     private fun drawerMenu(anchor: View) {
         showPopup(anchor, emptyList(), listOf(
-            PopAction(if (prefs.drawerSort == 0) "🔥" else "🔤", if (prefs.drawerSort == 0) "Hay dùng" else "A–Z") {
+            PopAction("sort", if (prefs.drawerSort == 0) "Hay dùng" else "A–Z") {
                 prefs.drawerSort = if (prefs.drawerSort == 0) 1 else 0
                 filterDrawer()
             },
-            PopAction("🙈", "App ẩn") { hiddenAppsDialog() },
-            PopAction("⚙️", "Cài đặt") { startActivity(Intent(this, SettingsActivity::class.java)) }
+            PopAction("eyeoff", "App ẩn") { hiddenAppsDialog() },
+            PopAction("gear", "Cài đặt") { startActivity(Intent(this, SettingsActivity::class.java)) }
         ))
     }
 
@@ -809,16 +808,23 @@ class MainActivity : Activity() {
     }
 
     /** Ngăn ứng dụng chạy theo ngón tay khi vuốt lên từ màn hình chính. */
-    private fun dragDrawerOpen(dy: Float) {
+    private var dragStartY = 0f
+
+    private fun dragDrawerOpen(dy: Float, rawDownY: Float) {
         val h = root.height.toFloat().coerceAtLeast(1f)
         if (drawer.visibility != View.VISIBLE) {
             prepareDrawer()
             drawer.visibility = View.VISIBLE
+            val rl = IntArray(2)
+            root.getLocationOnScreen(rl)
+            dragStartY = (rawDownY - rl[1]).coerceIn(h * 0.25f, h)
         }
-        val t = (h + dy * 1.15f).coerceIn(0f, h)
+        // Mép trên của ngăn đi đúng theo ngón tay: kéo tới đâu, ngăn lên tới đó
+        val fingerY = dragStartY + dy
+        val t = (h * (fingerY / dragStartY)).coerceIn(0f, h)
         drawer.translationY = t
         val p = 1f - t / h
-        drawer.alpha = (p * 1.4f).coerceIn(0f, 1f)
+        drawer.alpha = (p * 2.5f).coerceIn(0f, 1f)
         mainCol.alpha = 1f - p * 0.6f
     }
 
@@ -922,7 +928,7 @@ class MainActivity : Activity() {
             6 -> openSystemSettings()
             7 -> expandPanel("expandSettingsPanel")
             8 -> enterOverview()
-            9 -> if (homeStart > 0) pager.setCurrentItem(0, true)
+            9 -> pickWidget(currentPage())
             10 -> hiddenAppsDialog()
         }
     }
@@ -1058,7 +1064,6 @@ class MainActivity : Activity() {
         pageGrids.clear()
         homeHint = null
         val pages = ArrayList<View>()
-        if (prefs.feed) pages.add(buildFeed()) else { frequentRow = null; todoBox = null; weatherText = null; airText = null }
         homeStart = pages.size
         for (i in 0 until model.pageCount()) pages.add(buildHomePage(i))
 
@@ -1070,7 +1075,6 @@ class MainActivity : Activity() {
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 buildDots()
-                if (position < homeStart) refreshFrequent()
             }
         })
         pagerBox.addView(pager, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -1144,7 +1148,7 @@ class MainActivity : Activity() {
         g.doubleTapAllowed = { !touchOnWidget && !overview }
         // Vuốt lên để mở ngăn ứng dụng: ngăn chạy theo ngón tay như Microsoft Launcher
         g.trackUpEnabled = { prefs.gUp == 1 && !selecting }
-        g.trackMove = { dy -> if (dy < 0) dragDrawerOpen(dy) }
+        g.trackMove = { dy -> if (dy < 0 || drawer.visibility == View.VISIBLE) dragDrawerOpen(dy.coerceAtMost(0f), g.downRawY) }
         g.trackEnd = { vy -> if (drawer.visibility == View.VISIBLE) settleDrawer(vy) }
         g.longPressAction = {
             main.postDelayed({
@@ -1167,17 +1171,20 @@ class MainActivity : Activity() {
             bar.gravity = Gravity.CENTER_VERTICAL
             bar.background = round(0xE6FFFFFF.toInt(), 26)
             bar.setPadding(dp(16), dp(11), dp(10), dp(11))
+            val sIc = ImageView(this)
+            sIc.setImageDrawable(LineIcon("search", 0xFF5F6368.toInt()))
+            bar.addView(sIc, LinearLayout.LayoutParams(dp(20), dp(20)))
             val t = TextView(this)
-            t.text = "🔍   Tìm kiếm"
+            t.text = "Tìm kiếm"
             t.textSize = 15f
             t.setTextColor(0xFF5F6368.toInt())
+            t.setPadding(dp(12), 0, 0, 0)
             bar.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
-            val mic = TextView(this)
-            mic.text = "🎤"
-            mic.textSize = 16f
-            mic.setPadding(dp(8), 0, dp(8), 0)
+            val mic = ImageView(this)
+            mic.setImageDrawable(LineIcon("mic", 0xFF5F6368.toInt()))
+            mic.setPadding(dp(6), 0, dp(6), 0)
             mic.setOnClickListener { voiceSearch() }
-            bar.addView(mic)
+            bar.addView(mic, LinearLayout.LayoutParams(dp(32), dp(22)))
             bar.setOnClickListener { openDrawer(true) }
             col.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP).apply {
                 topMargin = dp(12); leftMargin = dp(10); rightMargin = dp(10)
@@ -1288,7 +1295,11 @@ class MainActivity : Activity() {
         card.isClickable = true
         for ((label, fn) in shortcuts) {
             val t = TextView(this)
-            t.text = "↗   $label"
+            t.text = label
+            val sc = LineIcon("shortcut", fg)
+            sc.setBounds(0, 0, dp(18), dp(18))
+            t.setCompoundDrawables(sc, null, null, null)
+            t.compoundDrawablePadding = dp(12)
             t.textSize = 14f
             t.setTextColor(fg)
             t.maxLines = 1
@@ -1310,11 +1321,8 @@ class MainActivity : Activity() {
             b.gravity = Gravity.CENTER
             b.background = ripple()
             b.setPadding(dp(4), dp(8), dp(4), dp(8))
-            val ic = TextView(this)
-            ic.text = a.icon
-            ic.textSize = 18f
-            ic.gravity = Gravity.CENTER
-            ic.setTextColor(fg)
+            val ic = ImageView(this)
+            ic.setImageDrawable(LineIcon(a.icon, fg))
             val lb = TextView(this)
             lb.text = a.label
             lb.textSize = 10.5f
@@ -1322,8 +1330,8 @@ class MainActivity : Activity() {
             lb.maxLines = 2
             lb.setTextColor(fg)
             lb.alpha = 0.85f
-            b.addView(ic)
-            b.addView(lb, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(3) })
+            b.addView(ic, LinearLayout.LayoutParams(dp(22), dp(22)))
+            b.addView(lb, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(5) })
             b.setOnClickListener { dismissPopup(); a.run() }
             row.addView(b, LinearLayout.LayoutParams(dp(66), WRAP))
         }
@@ -1382,21 +1390,21 @@ class MainActivity : Activity() {
     private fun appMenu(a: AppInfo, anchor: View, where: String) {
         val locked = prefs.lockLayout
         val acts = ArrayList<PopAction>()
-        acts.add(PopAction("🗑", "Gỡ cài đặt") { uninstall(a) })
-        if (where == "home" && !locked) acts.add(PopAction("☑️", "Chọn") { enterSelect(a.key) })
-        acts.add(PopAction("✏️", "Sửa") { editApp(a) })
+        acts.add(PopAction("trash", "Gỡ cài đặt") { uninstall(a) })
+        if (where == "home" && !locked) acts.add(PopAction("select", "Chọn") { enterSelect(a.key) })
+        acts.add(PopAction("edit", "Sửa") { editApp(a) })
         when {
-            where == "home" && !locked -> acts.add(PopAction("✖", "Bỏ khỏi MH") { model.removeEverywhere(listOf(a.key)); bindApps() })
-            where == "drawer" && !locked -> acts.add(PopAction("➕", "Ra MH chính") { addToHome(a) })
-            where == "dock" && !locked -> acts.add(PopAction("✖", "Bỏ khỏi đế") {
+            where == "home" && !locked -> acts.add(PopAction("close", "Bỏ khỏi MH") { model.removeEverywhere(listOf(a.key)); bindApps() })
+            where == "drawer" && !locked -> acts.add(PopAction("addhome", "Ra MH chính") { addToHome(a) })
+            where == "dock" && !locked -> acts.add(PopAction("close", "Bỏ khỏi đế") {
                 val l = prefs.list("dock"); l.remove(a.key); prefs.setList("dock", l); bindApps()
             })
-            where.startsWith("folder:") -> acts.add(PopAction("↩", "Bỏ ra") {
+            where.startsWith("folder:") -> acts.add(PopAction("out", "Bỏ ra") {
                 val id = where.removePrefix("folder:")
                 removeFromFolder(id, listOf(a.key), true)
             })
         }
-        acts.add(PopAction("⋯", "Thêm") { moreMenu(a, where) })
+        acts.add(PopAction("more", "Thêm") { moreMenu(a, where) })
         showPopup(anchor, shortcutsFor(a), acts)
     }
 
@@ -1406,17 +1414,17 @@ class MainActivity : Activity() {
         val runs = ArrayList<() -> Unit>()
         fun add(l: String, r: () -> Unit) { labels.add(l); runs.add(r) }
         if (!prefs.lockLayout) {
-            if (model.findPage(a.key) < 0 && !where.startsWith("folder:")) add("➕  Thêm vào màn hình chính") { addToHome(a) }
-            add("📁  Thêm vào thư mục…") { addToFolder(a) }
-            if (a.key in dockL) add("✖  Bỏ khỏi đế") { dockL.remove(a.key); prefs.setList("dock", dockL); bindApps() }
-            else if (dockL.size < prefs.dockMax) add("⬇  Thêm vào đế") { dockL.add(a.key); prefs.setList("dock", dockL); bindApps() }
+            if (model.findPage(a.key) < 0 && !where.startsWith("folder:")) add("Thêm vào màn hình chính") { addToHome(a) }
+            add("Thêm vào thư mục…") { addToFolder(a) }
+            if (a.key in dockL) add("Bỏ khỏi đế") { dockL.remove(a.key); prefs.setList("dock", dockL); bindApps() }
+            else if (dockL.size < prefs.dockMax) add("Thêm vào đế") { dockL.add(a.key); prefs.setList("dock", dockL); bindApps() }
         }
-        add("🙈  Ẩn ứng dụng") {
+        add("Ẩn ứng dụng") {
             prefs.hidden = prefs.hidden + a.key
             toast("Đã ẩn ${a.label}. Xem lại trong ngăn ứng dụng → ⋮ → App ẩn.")
             bindApps()
         }
-        add("ℹ️  Thông tin ứng dụng") {
+        add("Thông tin ứng dụng") {
             try { la.startAppDetailsActivity(a.component, a.user, null, null) } catch (e: Exception) {}
         }
         AlertDialog.Builder(this)
@@ -1443,7 +1451,7 @@ class MainActivity : Activity() {
     private fun editApp(a: AppInfo) {
         AlertDialog.Builder(this)
             .setTitle("Sửa ${a.label}")
-            .setItems(arrayOf("✏️  Đổi tên", "🎨  Đổi biểu tượng", "↺  Khôi phục mặc định")) { _, w ->
+            .setItems(arrayOf("Đổi tên", "Đổi biểu tượng", "Khôi phục mặc định")) { _, w ->
                 when (w) {
                     0 -> prompt("Đổi tên (để trống = tên gốc)", a.label) { n ->
                         prefs.setCustomName(a.key, n); reload()
@@ -1487,12 +1495,12 @@ class MainActivity : Activity() {
     private fun folderMenu(a: AppInfo, anchor: View) {
         val id = a.folderId ?: return
         val acts = ArrayList<PopAction>()
-        acts.add(PopAction("📂", "Mở") { openFolder(id, anchor) })
+        acts.add(PopAction("folder", "Mở") { openFolder(id, anchor) })
         if (!prefs.lockLayout) {
-            acts.add(PopAction("➕", "Thêm app") { addAppsToFolderDialog(id) })
-            acts.add(PopAction("✏️", "Đổi tên") { renameFolder(id) })
-            acts.add(PopAction("☑️", "Chọn") { enterSelect(a.key) })
-            acts.add(PopAction("💥", "Giải tán") { deleteFolder(id, true); bindApps() })
+            acts.add(PopAction("plus", "Thêm app") { addAppsToFolderDialog(id) })
+            acts.add(PopAction("edit", "Đổi tên") { renameFolder(id) })
+            acts.add(PopAction("select", "Chọn") { enterSelect(a.key) })
+            acts.add(PopAction("out", "Giải tán") { deleteFolder(id, true); bindApps() })
         }
         showPopup(anchor, emptyList(), acts)
     }
@@ -1505,18 +1513,18 @@ class MainActivity : Activity() {
         b.gravity = Gravity.CENTER
         b.background = ripple()
         b.setPadding(dp(6), dp(8), dp(6), dp(8))
-        val i = TextView(this)
-        i.text = icon
-        i.textSize = 22f
-        i.gravity = Gravity.CENTER
+        val i = ImageView(this)
+        i.setImageDrawable(LineIcon(icon, Color.WHITE))
+        i.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x33FFFFFF) }
+        i.setPadding(dp(13), dp(13), dp(13), dp(13))
         val t = TextView(this)
         t.text = label
         t.textSize = 12f
         t.gravity = Gravity.CENTER
         t.setTextColor(Color.WHITE)
         shadow(t)
-        b.addView(i)
-        b.addView(t, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(4) })
+        b.addView(i, LinearLayout.LayoutParams(dp(50), dp(50)))
+        b.addView(t, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(6) })
         b.setOnClickListener { click() }
         return b
     }
@@ -1526,15 +1534,15 @@ class MainActivity : Activity() {
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER
         val lp = { LinearLayout.LayoutParams(0, WRAP, 1f) }
-        bar.addView(overviewButton("🏠", "Trang chính") {
+        bar.addView(overviewButton("home", "Trang chính") {
             prefs.homePage = currentPage()
             toast("Đã đặt trang ${currentPage() + 1} làm trang chính")
         }, lp())
-        bar.addView(overviewButton("➕", "Thêm trang") {
+        bar.addView(overviewButton("pages", "Thêm trang") {
             val p = addPageView()
             if (p >= 0) pager.setCurrentItem(homeStart + p, true)
         }, lp())
-        bar.addView(overviewButton("🗑", "Xóa trang") { confirmDeletePage(currentPage()) }, lp())
+        bar.addView(overviewButton("trash", "Xóa trang") { confirmDeletePage(currentPage()) }, lp())
         bar.visibility = View.GONE
         return bar
     }
@@ -1544,10 +1552,11 @@ class MainActivity : Activity() {
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER
         val lp = { LinearLayout.LayoutParams(0, WRAP, 1f) }
-        bar.addView(overviewButton("🧩", "Thêm tiện ích") { exitOverview(); pickWidget(currentPage()) }, lp())
-        bar.addView(overviewButton("🖼", "Hình nền") { exitOverview(); wallpaperMenu() }, lp())
-        bar.addView(overviewButton("📁", "Thư mục mới") { exitOverview(); newFolderDialog() }, lp())
-        bar.addView(overviewButton("⚙️", "Cài đặt") {
+        bar.addView(overviewButton("widgets", "Tiện ích") { exitOverview(); pickWidget(currentPage()) }, lp())
+        bar.addView(overviewButton("image", "Hình nền") { exitOverview(); wallpaperMenu() }, lp())
+        bar.addView(overviewButton("folderplus", "Thư mục") { exitOverview(); newFolderDialog() }, lp())
+        bar.addView(overviewButton("sparkle", "Tự gom") { exitOverview(); autoGroupDialog() }, lp())
+        bar.addView(overviewButton("gear", "Cài đặt") {
             exitOverview(); startActivity(Intent(this, SettingsActivity::class.java))
         }, lp())
         bar.visibility = View.GONE
@@ -1587,17 +1596,9 @@ class MainActivity : Activity() {
     }
 
     private fun wallpaperMenu() {
-        AlertDialog.Builder(this)
-            .setItems(arrayOf("🖼  Chọn hình nền", "🌄  Hình nền Bing hôm nay")) { _, w ->
-                if (w == 0) try {
-                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền"))
-                } catch (e: Exception) {}
-                else {
-                    toast("Đang tải hình nền Bing…")
-                    Tools.bingWallpaper(this) { ok -> toast(if (ok) "Đã đổi hình nền" else "Không tải được hình nền") }
-                }
-            }
-            .show()
+        try {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền"))
+        } catch (e: Exception) { toast("Không mở được trình chọn hình nền") }
     }
 
     private fun confirmDeletePage(page: Int) {
@@ -1645,10 +1646,10 @@ class MainActivity : Activity() {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         val lp = { LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(3); rightMargin = dp(3) } }
-        row.addView(barButton("📄 Chuyển trang") { moveSelectedDialog() }, lp())
-        row.addView(barButton("📁 Gom thư mục") { folderSelectedDialog() }, lp())
-        row.addView(barButton("✖ Gỡ") { model.removeEverywhere(selected.toList()); exitSelect() }, lp())
-        row.addView(barButton("✓ Xong") { exitSelect() }, lp())
+        row.addView(barButton("Chuyển trang") { moveSelectedDialog() }, lp())
+        row.addView(barButton("Gom thư mục") { folderSelectedDialog() }, lp())
+        row.addView(barButton("Gỡ") { model.removeEverywhere(selected.toList()); exitSelect() }, lp())
+        row.addView(barButton("Xong") { exitSelect() }, lp())
         bar.addView(row)
         bar.visibility = View.GONE
         return bar
@@ -1679,7 +1680,7 @@ class MainActivity : Activity() {
     private fun moveSelectedDialog() {
         if (selected.isEmpty()) { toast("Chưa chọn mục nào"); return }
         val n = model.pageCount()
-        val names = (1..n).map { "Trang $it" } + "➕  Trang mới"
+        val names = (1..n).map { "Trang $it" } + "+  Trang mới"
         AlertDialog.Builder(this)
             .setTitle("Chuyển ${selected.size} mục sang")
             .setItems(names.toTypedArray()) { _, w ->
@@ -1926,21 +1927,137 @@ class MainActivity : Activity() {
 
     // ================================================================ widget
 
+    /** Kho tiện ích: nhóm theo app, có ảnh xem trước của từng widget và kích thước theo ô. */
     private fun pickWidget(page: Int) {
         val pm = packageManager
         val list: List<AppWidgetProviderInfo> = try { awm.installedProviders } catch (e: Exception) { emptyList() }
-        if (list.isEmpty()) { toast("Không tìm thấy widget nào"); return }
-        val labelled = list.map { info ->
-            val app = try { pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName, 0)).toString() }
-                catch (e: Exception) { info.provider.packageName }
-            val span = spanFor(info)
-            Triple(info, "$app — ${info.loadLabel(pm)}  (${span.first}×${span.second})", app.lowercase())
-        }.sortedBy { it.third + "\u0000" + it.second }
-        AlertDialog.Builder(this)
-            .setTitle("Thêm tiện ích")
-            .setItems(labelled.map { it.second }.toTypedArray()) { _, w -> bindWidget(labelled[w].first, page) }
-            .setNegativeButton("Hủy", null)
-            .show()
+        if (list.isEmpty()) { toast("Không tìm thấy tiện ích nào"); return }
+        dismissPopup()
+        val groups = list.groupBy { it.provider.packageName }.map { (pkg, ws) ->
+            val label = try { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } catch (e: Exception) { pkg }
+            Triple(pkg, label, ws)
+        }.sortedBy { it.second.lowercase() }
+
+        val scrim = FrameLayout(this)
+        scrim.setBackgroundColor(if (dark) 0xF2101114.toInt() else 0xF5F3F4F6.toInt())
+        scrim.isClickable = true
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(0, insetTop, 0, insetBottom)
+
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setPadding(dp(8), dp(8), dp(16), dp(8))
+        val back = ImageView(this)
+        back.setImageDrawable(LineIcon("back", fg))
+        back.setPadding(dp(10), dp(10), dp(10), dp(10))
+        back.setOnClickListener { closeOverlay(scrim) }
+        head.addView(back, LinearLayout.LayoutParams(dp(44), dp(44)))
+        val title = TextView(this)
+        title.text = "Tiện ích"
+        title.textSize = 20f
+        title.setTextColor(fg)
+        title.setPadding(dp(8), 0, 0, 0)
+        head.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
+        col.addView(head)
+
+        val sv = ScrollView(this)
+        val listBox = LinearLayout(this)
+        listBox.orientation = LinearLayout.VERTICAL
+        listBox.setPadding(dp(12), 0, dp(12), dp(24))
+        sv.addView(listBox)
+        col.addView(sv, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        scrim.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        val cellW = (resources.displayMetrics.widthPixels - dp(24)) / 2
+        for ((pkg, label, ws) in groups) {
+            val appHead = LinearLayout(this)
+            appHead.orientation = LinearLayout.HORIZONTAL
+            appHead.gravity = Gravity.CENTER_VERTICAL
+            appHead.setPadding(dp(4), dp(18), 0, dp(8))
+            val ai = ImageView(this)
+            try { ai.setImageDrawable(pm.getApplicationIcon(pkg)) } catch (e: Exception) {}
+            appHead.addView(ai, LinearLayout.LayoutParams(dp(26), dp(26)))
+            val at = TextView(this)
+            at.text = "$label  ·  ${ws.size}"
+            at.textSize = 15f
+            at.setTextColor(fg)
+            at.typeface = Typeface.DEFAULT_BOLD
+            at.setPadding(dp(12), 0, 0, 0)
+            appHead.addView(at)
+            listBox.addView(appHead)
+
+            val hs = android.widget.HorizontalScrollView(this)
+            hs.isHorizontalScrollBarEnabled = false
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            hs.addView(row)
+            for (info in ws) {
+                val span = spanFor(info)
+                val card = LinearLayout(this)
+                card.orientation = LinearLayout.VERTICAL
+                card.background = round(if (dark) 0xFF1D1E23.toInt() else 0xFFFFFFFF.toInt(), 18)
+                card.setPadding(dp(10), dp(10), dp(10), dp(10))
+                val pv = FrameLayout(this)
+                pv.background = round(if (dark) 0xFF2A2B31.toInt() else 0xFFEDEEF1.toInt(), 12)
+                val img = ImageView(this)
+                img.scaleType = ImageView.ScaleType.FIT_CENTER
+                pv.addView(img, FrameLayout.LayoutParams(MATCH, MATCH).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) })
+                card.addView(pv, LinearLayout.LayoutParams(cellW - dp(30), dp(120)))
+                val nm = TextView(this)
+                nm.text = info.loadLabel(pm)
+                nm.textSize = 13f
+                nm.maxLines = 1
+                nm.setTextColor(fg)
+                nm.setPadding(dp(2), dp(8), 0, 0)
+                card.addView(nm, LinearLayout.LayoutParams(cellW - dp(30), WRAP))
+                val sz = TextView(this)
+                sz.text = "${span.first} × ${span.second} ô"
+                sz.textSize = 11f
+                sz.setTextColor(fg)
+                sz.alpha = 0.6f
+                sz.setPadding(dp(2), dp(2), 0, 0)
+                card.addView(sz)
+                card.setOnClickListener { closeOverlay(scrim); bindWidget(info, page) }
+                row.addView(card, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = dp(10) })
+                loadWidgetPreview(info, img, pv)
+            }
+            listBox.addView(hs, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+        overlay.addView(scrim, FrameLayout.LayoutParams(MATCH, MATCH))
+        overlay.visibility = View.VISIBLE
+        popupView = scrim
+        scrim.alpha = 0f
+        scrim.translationY = dp(40).toFloat()
+        scrim.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /** Ảnh xem trước của widget: ảnh do app cung cấp, hoặc bản xem trước dựng sẵn (Android 12+), hoặc icon app. */
+    private fun loadWidgetPreview(info: AppWidgetProviderInfo, img: ImageView, box: FrameLayout) {
+        if (android.os.Build.VERSION.SDK_INT >= 31 && info.previewLayout != 0) {
+            try {
+                val rv = android.widget.RemoteViews(info.provider.packageName, info.previewLayout)
+                val v = rv.apply(applicationContext, box)
+                box.removeAllViews()
+                box.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
+                return
+            } catch (e: Exception) {}
+        }
+        val density = resources.displayMetrics.densityDpi
+        io.execute {
+            val d = try { info.loadPreviewImage(this, density) } catch (e: Exception) { null }
+                ?: try { info.loadIcon(this, density) } catch (e: Exception) { null }
+            main.post { if (d != null) img.setImageDrawable(d) }
+        }
+    }
+
+    private fun closeOverlay(v: View) {
+        if (popupView === v) popupView = null
+        v.animate().alpha(0f).setDuration(140).withEndAction {
+            overlay.removeView(v)
+            if (overlay.childCount == 0) overlay.visibility = View.GONE
+        }.start()
     }
 
     private fun spanFor(info: AppWidgetProviderInfo): Pair<Int, Int> {
@@ -2040,7 +2157,7 @@ class MainActivity : Activity() {
 
     private fun chooseFolder(title: String, done: (String?) -> Unit) {
         val folders = allFolders()
-        val names = folders.map { prefs.folderName(it.removePrefix("f:")) } + "➕  Thư mục mới"
+        val names = folders.map { prefs.folderName(it.removePrefix("f:")) } + "+  Thư mục mới"
         AlertDialog.Builder(this)
             .setTitle(title)
             .setItems(names.toTypedArray()) { _, w ->
@@ -2072,9 +2189,10 @@ class MainActivity : Activity() {
         bindApps()
     }
 
-    private fun createFolder(members: List<String>, atKey: String?, name: String = "Thư mục") {
+    private fun createFolder(members: List<String>, atKey: String?, name: String? = null) {
         val id = newFolderId()
-        prefs.setFolderName(id, name)
+        val auto = Categories.dominant(members.mapNotNull { appMap[it] })
+        prefs.setFolderName(id, name ?: auto ?: "Thư mục")
         prefs.setList("fa_$id", members.distinct())
         val found = if (atKey != null) model.findCell(atKey) else null
         if (found != null) {
@@ -2090,7 +2208,8 @@ class MainActivity : Activity() {
         }
         bindApps()
         haptic()
-        toast("Đã tạo thư mục — chạm vào để mở và đổi tên")
+        toast("Đã tạo thư mục \"${prefs.folderName(id)}\"")
+        suggestForFolder(id)
     }
 
     private fun addToFolder(a: AppInfo) {
@@ -2101,6 +2220,77 @@ class MainActivity : Activity() {
                 }
             } else addKeysToFolder(id, listOf(a.key))
         }
+    }
+
+    /** Gom các app cùng nhóm (ngân hàng, mạng xã hội, mua sắm…) thành thư mục đặt sẵn ra màn hình chính. */
+    private fun suggestGroups(): List<Pair<String, List<AppInfo>>> {
+        val inFolders = allFolders().flatMap { prefs.list("fa_" + it.removePrefix("f:")) }.toSet()
+        val dockKeys = prefs.list("dock").toSet()
+        return apps.filter { it.cat != null && it.key !in prefs.hidden && it.key !in inFolders && it.key !in dockKeys }
+            .groupBy { it.cat!! }
+            .filter { it.value.size >= 2 }
+            .map { it.key to it.value }
+            .sortedByDescending { it.second.size }
+    }
+
+    private fun autoGroupDialog() {
+        val groups = suggestGroups()
+        if (groups.isEmpty()) { toast("Không còn app nào để gom thêm"); return }
+        val labels = groups.map { (cat, l) -> "$cat (${l.size}): " + l.take(4).joinToString(", ") { it.label } + if (l.size > 4) "…" else "" }
+        val checked = BooleanArray(groups.size) { true }
+        AlertDialog.Builder(this)
+            .setTitle("Tự gom ứng dụng liên quan")
+            .setMultiChoiceItems(labels.toTypedArray(), checked) { _, i, c -> checked[i] = c }
+            .setPositiveButton("Gom") { _, _ ->
+                val chosen = groups.filterIndexed { i, _ -> checked[i] }
+                applyGroups(chosen)
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun applyGroups(groups: List<Pair<String, List<AppInfo>>>) {
+        var made = 0
+        for ((cat, l) in groups) {
+            val id = newFolderId() + made
+            prefs.setFolderName(id, cat)
+            val keys = l.map { it.key }
+            prefs.setList("fa_$id", keys)
+            val firstOnHome = keys.firstOrNull { model.findPage(it) >= 0 }
+            val found = if (firstOnHome != null) model.findCell(firstOnHome) else null
+            if (found != null) {
+                val pl = model.load(found.first)
+                pl.firstOrNull { it.key == firstOnHome }?.key = "f:$id"
+                model.save(found.first, pl)
+                model.removeEverywhere(keys.filter { it != firstOnHome })
+            } else {
+                model.removeEverywhere(keys)
+                model.place("f:$id", 1, 1, currentPage())
+            }
+            made++
+        }
+        syncPages()
+        bindApps()
+        if (made > 0) toast("Đã gom $made thư mục")
+    }
+
+    /** Khi tạo thư mục: đề xuất thêm các app cùng nhóm. */
+    private fun suggestForFolder(id: String) {
+        val members = prefs.list("fa_$id").mapNotNull { appMap[it] }
+        val cat = Categories.dominant(members) ?: return
+        val inFolder = members.map { it.key }.toSet()
+        val cands = apps.filter { it.cat == cat && it.key !in inFolder && it.key !in prefs.hidden }
+        if (cands.isEmpty()) return
+        val checked = BooleanArray(cands.size) { true }
+        AlertDialog.Builder(this)
+            .setTitle("Thêm app cùng nhóm \"$cat\"?")
+            .setMultiChoiceItems(cands.map { it.label }.toTypedArray(), checked) { _, i, c -> checked[i] = c }
+            .setPositiveButton("Thêm") { _, _ ->
+                val add = cands.filterIndexed { i, _ -> checked[i] }.map { it.key }
+                if (add.isNotEmpty()) addKeysToFolder(id, add)
+            }
+            .setNegativeButton("Bỏ qua", null)
+            .show()
     }
 
     private fun newFolderDialog() {
@@ -2148,20 +2338,60 @@ class MainActivity : Activity() {
             hideKeyboard(); title.clearFocus(); bindApps(); true
         }
         head.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
-        val plus = TextView(this)
-        plus.text = "＋"
-        plus.textSize = 24f
-        plus.setTextColor(fg)
-        plus.setPadding(dp(12), 0, dp(4), 0)
+        val plus = ImageView(this)
+        plus.setImageDrawable(LineIcon("plus", fg, 2f))
+        plus.setPadding(dp(8), dp(8), dp(8), dp(8))
         plus.setOnClickListener {
             prefs.setFolderName(id, title.text.toString().ifBlank { "Thư mục" })
             closeFolder(); addAppsToFolderDialog(id)
         }
-        head.addView(plus)
+        head.addView(plus, LinearLayout.LayoutParams(dp(40), dp(40)))
         panel.addView(head)
         val line = View(this)
         line.setBackgroundColor(if (dark) 0x33FFFFFF else 0x22000000)
         panel.addView(line, LinearLayout.LayoutParams(MATCH, 1).apply { topMargin = dp(4); bottomMargin = dp(10) })
+
+        // Gợi ý app cùng nhóm: chạm để thêm nhanh
+        val members = prefs.list("fa_$id").mapNotNull { appMap[it] }
+        val cat = Categories.dominant(members)
+        val cands = if (cat == null) emptyList() else
+            apps.filter { it.cat == cat && it.key !in members.map { m -> m.key } && it.key !in prefs.hidden }.take(10)
+        if (cands.isNotEmpty()) {
+            val sl = TextView(this)
+            sl.text = "Gợi ý cùng nhóm $cat"
+            sl.textSize = 12f
+            sl.setTextColor(fg)
+            sl.alpha = 0.6f
+            panel.addView(sl)
+            val hs = android.widget.HorizontalScrollView(this)
+            hs.isHorizontalScrollBarEnabled = false
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            for (c in cands) {
+                val b = LinearLayout(this)
+                b.orientation = LinearLayout.VERTICAL
+                b.gravity = Gravity.CENTER
+                b.setPadding(dp(6), dp(6), dp(6), dp(6))
+                b.background = ripple()
+                val im = ImageView(this)
+                im.setImageDrawable(c.icon)
+                im.alpha = 0.75f
+                b.addView(im, LinearLayout.LayoutParams(dp(36), dp(36)))
+                val tl = TextView(this)
+                tl.text = "+ " + c.label
+                tl.textSize = 10f
+                tl.maxLines = 1
+                tl.setTextColor(fg)
+                b.addView(tl, LinearLayout.LayoutParams(dp(64), WRAP))
+                b.setOnClickListener {
+                    addKeysToFolder(id, listOf(c.key))
+                    openFolder(id, null)
+                }
+                row.addView(b)
+            }
+            hs.addView(row)
+            panel.addView(hs, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) })
+        }
 
         val rv = RecyclerView(this)
         rv.layoutManager = GridLayoutManager(this, if (prefs.folderFull) 4 else 3)
@@ -2273,276 +2503,6 @@ class MainActivity : Activity() {
         syncPages()
     }
 
-    // ================================================================ trang Tin tức (feed)
-
-    private fun card(title: String): LinearLayout {
-        val c = LinearLayout(this)
-        c.orientation = LinearLayout.VERTICAL
-        c.background = round(cardBg, 20)
-        c.setPadding(dp(16), dp(14), dp(16), dp(14))
-        val t = TextView(this)
-        t.text = title
-        t.textSize = 13f
-        t.setTextColor(ACCENT)
-        t.typeface = Typeface.DEFAULT_BOLD
-        c.addView(t, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) })
-        return c
-    }
-
-    private fun hintText(s: String): TextView {
-        val t = TextView(this)
-        t.text = s
-        t.textSize = 13f
-        t.setTextColor(if (dark) 0x99FFFFFF.toInt() else 0x99000000.toInt())
-        return t
-    }
-
-    private fun buildFeed(): View {
-        val scroll = ScrollView(this)
-        scroll.isVerticalScrollBarEnabled = false
-        val col = LinearLayout(this)
-        col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(16), dp(20), dp(16), dp(24))
-        val gap = { LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(14) } }
-
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val hello = TextView(this)
-        hello.text = when (hour) {
-            in 4..10 -> "Chào buổi sáng ☀️"
-            in 11..13 -> "Chào buổi trưa"
-            in 14..17 -> "Chào buổi chiều"
-            else -> "Chào buổi tối 🌙"
-        }
-        hello.textSize = 26f
-        hello.setTextColor(Color.WHITE)
-        hello.typeface = Typeface.DEFAULT_BOLD
-        shadow(hello)
-        col.addView(hello)
-
-        val wc = card("THỜI TIẾT")
-        val wt = TextView(this)
-        wt.textSize = 17f
-        wt.setTextColor(fg)
-        wt.text = "Chạm để bật thời tiết theo vị trí"
-        val at = TextView(this)
-        at.textSize = 14f
-        at.setTextColor(fg)
-        wc.addView(wt)
-        wc.addView(at, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
-        wc.setOnClickListener { requestWeather(true) }
-        weatherText = wt
-        airText = at
-        col.addView(wc, gap())
-
-        val fc = card("ỨNG DỤNG HAY DÙNG")
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        fc.addView(row, LinearLayout.LayoutParams(MATCH, WRAP))
-        frequentRow = row
-        col.addView(fc, gap())
-
-        val tc = card("VIỆC CẦN LÀM")
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        tc.addView(box)
-        todoBox = box
-        val addRow = LinearLayout(this)
-        addRow.orientation = LinearLayout.HORIZONTAL
-        addRow.gravity = Gravity.CENTER_VERTICAL
-        val input = EditText(this)
-        input.hint = "Thêm việc mới…"
-        input.setSingleLine(true)
-        input.imeOptions = EditorInfo.IME_ACTION_DONE
-        input.setTextColor(fg)
-        input.setHintTextColor(if (dark) 0x80FFFFFF.toInt() else 0x80000000.toInt())
-        input.backgroundTintList = ColorStateList.valueOf(ACCENT)
-        val add = Button(this)
-        add.text = "Thêm"
-        val doAdd = {
-            val s = input.text.toString().trim()
-            if (s.isNotEmpty()) {
-                val l = prefs.list("todos"); l.add("0|$s"); prefs.setList("todos", l)
-                input.setText("")
-                renderTodos()
-            }
-        }
-        add.setOnClickListener { doAdd() }
-        input.setOnEditorActionListener { _, _, _ -> doAdd(); true }
-        addRow.addView(input, LinearLayout.LayoutParams(0, WRAP, 1f))
-        addRow.addView(add, LinearLayout.LayoutParams(WRAP, WRAP))
-        tc.addView(addRow, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
-        col.addView(tc, gap())
-
-        val nc = card("GHI CHÚ")
-        val note = EditText(this)
-        note.setText(prefs.notes)
-        note.hint = "Viết ghi chú nhanh… (tự lưu)"
-        note.minLines = 3
-        note.gravity = Gravity.TOP or Gravity.START
-        note.setTextColor(fg)
-        note.setHintTextColor(if (dark) 0x80FFFFFF.toInt() else 0x80000000.toInt())
-        note.background = null
-        note.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) { prefs.notes = s?.toString() ?: "" }
-        })
-        nc.addView(note, LinearLayout.LayoutParams(MATCH, WRAP))
-        col.addView(nc, gap())
-
-        scroll.addView(col)
-        renderTodos()
-        if (prefs.sp.getString("lastLoc", null) != null) requestWeather(false)
-        return scroll
-    }
-
-    private fun refreshFrequent() {
-        val row = frequentRow ?: return
-        row.removeAllViews()
-        val hidden = prefs.hidden
-        val n = prefs.cols.coerceAtMost(6)
-        val top = apps.filter { prefs.count(it.key) > 0 && it.key !in hidden }
-            .sortedByDescending { prefs.count(it.key) }
-            .take(n)
-        if (top.isEmpty()) {
-            row.addView(hintText("Ứng dụng bạn mở nhiều sẽ hiện ở đây."))
-            return
-        }
-        for (a in top) {
-            val ic = iconCell(true, fg)
-            ic.img.setImageDrawable(a.icon)
-            ic.txt.text = a.label
-            ic.box.setOnClickListener { launch(a, ic.img) }
-            row.addView(ic.box, LinearLayout.LayoutParams(0, WRAP, 1f))
-        }
-        for (i in top.size until n) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-    }
-
-    private fun renderTodos() {
-        val box = todoBox ?: return
-        box.removeAllViews()
-        val items = prefs.list("todos")
-        items.forEachIndexed { i, line ->
-            val done = line.startsWith("1|")
-            val cb = CheckBox(this)
-            cb.text = line.substringAfter("|")
-            cb.textSize = 15f
-            cb.setTextColor(fg)
-            cb.buttonTintList = ColorStateList.valueOf(ACCENT)
-            cb.isChecked = done
-            cb.paintFlags = if (done) cb.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
-            else cb.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
-            cb.setOnCheckedChangeListener { _, checked ->
-                val l = prefs.list("todos")
-                if (i < l.size) {
-                    l[i] = (if (checked) "1|" else "0|") + l[i].substringAfter("|")
-                    prefs.setList("todos", l)
-                }
-                box.post { renderTodos() }
-            }
-            cb.setOnLongClickListener {
-                val l = prefs.list("todos")
-                if (i < l.size) { l.removeAt(i); prefs.setList("todos", l) }
-                box.post { renderTodos() }
-                toast("Đã xóa việc")
-                true
-            }
-            box.addView(cb)
-        }
-        if (items.isEmpty()) box.addView(hintText("Chưa có việc nào. Nhấn giữ một việc để xóa."))
-    }
-
-    // ================================================================ thời tiết
-
-    private fun requestWeather(ask: Boolean) {
-        if (weatherText == null) return
-        val saved = prefs.sp.getString("lastLoc", null)
-        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            if (saved != null) { fetchSaved(saved); return }
-            if (ask) requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOC)
-            return
-        }
-        val lm = getSystemService(LocationManager::class.java)
-        var best: Location? = null
-        try {
-            for (p in lm.getProviders(true)) {
-                val l = lm.getLastKnownLocation(p) ?: continue
-                val b = best
-                if (b == null || l.time > b.time) best = l
-            }
-        } catch (e: SecurityException) {}
-        val found = best
-        if (found != null) {
-            fetchWeather(found.latitude, found.longitude)
-            return
-        }
-        if (saved != null) fetchSaved(saved)
-        else weatherText?.text = "Đang tìm vị trí…"
-        try {
-            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0L, 0f, object : LocationListener {
-                override fun onLocationChanged(location: Location) {
-                    lm.removeUpdates(this)
-                    fetchWeather(location.latitude, location.longitude)
-                }
-            }, Looper.getMainLooper())
-        } catch (e: Exception) {
-            if (saved == null) weatherText?.text = "Không lấy được vị trí. Bật Vị trí rồi chạm lại."
-        }
-    }
-
-    private fun fetchSaved(saved: String) {
-        val p = saved.split(",")
-        val lat = p.getOrNull(0)?.toDoubleOrNull() ?: return
-        val lon = p.getOrNull(1)?.toDoubleOrNull() ?: return
-        fetchWeather(lat, lon)
-    }
-
-    private fun fetchWeather(lat: Double, lon: Double) {
-        prefs.sp.edit().putString("lastLoc", "$lat,$lon").apply()
-        if (io.isShutdown) return
-        io.execute {
-            try {
-                val w = JSONObject(Tools.httpGet(
-                    "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                        "&current=temperature_2m,relative_humidity_2m,weather_code" +
-                        "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"))
-                val curj = w.getJSONObject("current")
-                val daily = w.getJSONObject("daily")
-                val t = Math.round(curj.getDouble("temperature_2m"))
-                val hum = Math.round(curj.optDouble("relative_humidity_2m", 0.0))
-                val code = curj.optInt("weather_code", -1)
-                val hi = Math.round(daily.getJSONArray("temperature_2m_max").getDouble(0))
-                val lo = Math.round(daily.getJSONArray("temperature_2m_min").getDouble(0))
-
-                var place = ""
-                try {
-                    @Suppress("DEPRECATION")
-                    val ad = Geocoder(this, Locale("vi")).getFromLocation(lat, lon, 1)?.firstOrNull()
-                    if (ad != null) place = (ad.subAdminArea ?: ad.locality ?: ad.adminArea ?: "")
-                } catch (e: Exception) {}
-
-                var airLine = ""
-                try {
-                    val a = JSONObject(Tools.httpGet(
-                        "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon&current=pm2_5,us_aqi"))
-                        .getJSONObject("current")
-                    val aqi = a.optInt("us_aqi", -1)
-                    val pm = Math.round(a.optDouble("pm2_5", -1.0))
-                    airLine = "Bụi mịn PM2.5: $pm µg/m³ · AQI $aqi (${Tools.aqiText(aqi)})"
-                } catch (e: Exception) {}
-
-                val head = "$t° · ${Tools.weatherText(code)}" + if (place.isNotEmpty()) " · $place" else ""
-                val sub = "Cao $hi° / Thấp $lo° · Độ ẩm $hum%"
-                main.post {
-                    weatherAt = SystemClock.elapsedRealtime()
-                    weatherText?.text = "$head\n$sub"
-                    airText?.text = airLine
-                }
-            } catch (e: Exception) {
-                main.post { weatherText?.text = "Không tải được thời tiết. Chạm để thử lại." }
-            }
-        }
-    }
 }
 
 class AppAdapter(

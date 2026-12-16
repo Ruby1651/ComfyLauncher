@@ -48,7 +48,15 @@ class RowAdapter(
 
     override fun onBindViewHolder(h: VH, position: Int) {
         val row = rows[position]
-        h.letter.text = row.letter
+        if (row.letter == "@recent") {
+            h.letter.text = ""
+            val d = LineIcon("clock", fg)
+            d.setBounds(0, 0, act.dp(18), act.dp(18))
+            h.letter.setCompoundDrawables(null, d, null, null)
+        } else {
+            h.letter.setCompoundDrawables(null, null, null, null)
+            h.letter.text = row.letter
+        }
         for (i in h.cells.indices) {
             val c = h.cells[i]
             val a = row.apps.getOrNull(i)

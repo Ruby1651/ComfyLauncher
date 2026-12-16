@@ -63,6 +63,9 @@ class GestureFrame(ctx: Context) : FrameLayout(ctx) {
 
     private var downX = 0f
     private var downY = 0f
+    /** Vị trí chạm ban đầu trên màn hình (để ngăn ứng dụng bám đúng ngón tay). */
+    var downRawY = 0f
+        private set
     private var fired = false
     private var tracking = false
     private var multi = false
@@ -113,6 +116,7 @@ class GestureFrame(ctx: Context) : FrameLayout(ctx) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                downRawY = ev.rawY
                 downAction?.invoke()
                 vt?.recycle()
                 vt = VelocityTracker.obtain()
