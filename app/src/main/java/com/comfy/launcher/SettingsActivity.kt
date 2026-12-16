@@ -69,7 +69,7 @@ class SettingsActivity : Activity() {
         icon.setImageDrawable(applicationInfo.loadIcon(packageManager))
         head.addView(icon, LinearLayout.LayoutParams(dp(56), dp(56)))
         val name = TextView(this)
-        name.text = "COMFY Launcher\nPhiên bản V3"
+        name.text = "COMFY Launcher\nPhiên bản V4"
         name.textSize = 18f
         name.setPadding(dp(14), 0, 0, 0)
         head.addView(name)
@@ -90,7 +90,7 @@ class SettingsActivity : Activity() {
         section("Bố cục màn hình chính")
         slider("Số cột", 3, 8, prefs.cols, { "$it cột" }) { prefs.cols = it }
         slider("Số hàng", 3, 9, prefs.rows, { "$it hàng" }) { prefs.rows = it }
-        note("Màn hình chính chứa tối đa ${prefs.rows * prefs.cols} ứng dụng, chia đều theo hàng và cột.")
+        note("Mỗi trang có ${prefs.rows * prefs.cols} ô (${prefs.rows} hàng × ${prefs.cols} cột). Nhấn giữ icon rồi kéo vào ô nào cũng được; thả chồng lên icon khác để tạo thư mục.")
         slider("Số ô trên thanh dock", 3, 7, prefs.dockMax, { "$it ô" }) { prefs.dockMax = it }
         toggle("Nền mờ cho thanh dock", prefs.dockBg) { prefs.dockBg = it }
         toggle("Hiện đồng hồ và ngày", prefs.showClock) { prefs.showClock = it }
@@ -109,6 +109,21 @@ class SettingsActivity : Activity() {
             preview.layoutParams = LinearLayout.LayoutParams(dp(v), dp(v))
         }) { prefs.iconSize = it }
         choice("Hình dạng biểu tượng", Icons.names, prefs.shape) { prefs.shape = it }
+        val packs = IconPack.installed(this)
+        val packNames = arrayOf("Mặc định (không dùng gói)") + packs.map { it.second }.toTypedArray()
+        val curPack = packs.indexOfFirst { it.first == prefs.iconPack }.let { if (it < 0) 0 else it + 1 }
+        choice("Gói biểu tượng (icon pack)", packNames, curPack) { w ->
+            prefs.iconPack = if (w == 0) "" else packs[w - 1].first
+        }
+        if (packs.isEmpty()) note("Chưa có gói biểu tượng nào. Tải một icon pack hỗ trợ Nova Launcher trên CH Play rồi chọn ở đây.")
+
+        section("Chấm thông báo")
+        toggle("Hiện chấm thông báo trên icon", prefs.dots) { prefs.dots = it }
+        val nOn = NotifService.enabled(this)
+        row(if (nOn) "✅ Quyền đọc thông báo: Đã bật" else "👉 Quyền đọc thông báo: Chưa bật",
+            if (nOn) "Chấm đỏ hiện khi app có thông báo chưa đọc" else "Chạm để bật — COMFY chỉ đếm số thông báo, không đọc nội dung") {
+            try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) {}
+        }
 
         section("Ngăn ứng dụng")
         slider("Số cột trong ngăn ứng dụng", 3, 7, prefs.drawerCols, { "$it cột" }) { prefs.drawerCols = it }

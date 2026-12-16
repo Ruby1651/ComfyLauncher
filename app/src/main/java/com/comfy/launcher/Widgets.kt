@@ -1,6 +1,10 @@
 package com.comfy.launcher
 
 import android.app.WallpaperManager
+import android.appwidget.AppWidgetHostView
+import android.graphics.Paint
+import android.graphics.Rect
+import android.os.Bundle
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
@@ -36,6 +40,8 @@ class GestureFrame(ctx: Context) : FrameLayout(ctx) {
     var swipeDownAction: (() -> Unit)? = null
     var doubleTapAction: (() -> Unit)? = null
     var longPressAction: (() -> Unit)? = null
+    var downAction: (() -> Unit)? = null
+    var doubleTapAllowed: () -> Boolean = { true }
     var interceptUp: () -> Boolean = { true }
     var interceptDown: () -> Boolean = { true }
 
@@ -46,6 +52,7 @@ class GestureFrame(ctx: Context) : FrameLayout(ctx) {
 
     private val detector = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDoubleTap(e: MotionEvent): Boolean {
+            if (!doubleTapAllowed()) return false
             doubleTapAction?.invoke()
             return doubleTapAction != null
         }
@@ -55,6 +62,7 @@ class GestureFrame(ctx: Context) : FrameLayout(ctx) {
     })
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) downAction?.invoke()
         detector.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
     }
@@ -226,5 +234,128 @@ object Tools {
         aqi <= 200 -> "Kém"
         aqi <= 300 -> "Rất kém"
         else -> "Nguy hại"
+    }
+}
+
+
+/** Lưới ô cố định hàng × cột; mỗi con có vị trí (r, c) và kích thước sx × sy ô. */
+class CellGrid(ctx: Context, var rows: Int, var cols: Int) : ViewGroup(ctx) {
+    class LP(var r: Int, var c: Int, var sx: Int, var sy: Int) : ViewGroup.LayoutParams(0, 0)
+
+    /** Vùng ô được tô sáng khi kéo (left = cột, top = hàng, right/bottom = hết). */
+    var highlight: Rect? = null
+        set(v) { field = v; invalidate() }
+    var highlightColor: Int = 0x554F8CFF
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init { setWillNotDraw(false) }
+
+    fun cellW(): Float = width / cols.toFloat().coerceAtLeast(1f)
+    fun cellH(): Float = height / rows.toFloat().coerceAtLeast(1f)
+
+    fun cellAt(x: Float, y: Float): Pair<Int, Int> {
+        val r = (y / cellH()).toInt().coerceIn(0, rows - 1)
+        val c = (x / cellW()).toInt().coerceIn(0, cols - 1)
+        return r to c
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        setMeasuredDimension(w, h)
+        val cw = w / cols.toFloat()
+        val ch = h / rows.toFloat()
+        for (i in 0 until childCount) {
+            val v = getChildAt(i)
+            val lp = v.layoutParams as? LP ?: continue
+            v.measure(
+                MeasureSpec.makeMeasureSpec((cw * lp.sx).toInt(), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec((ch * lp.sy).toInt(), MeasureSpec.EXACTLY))
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val cw = (r - l) / cols.toFloat()
+        val ch = (b - t) / rows.toFloat()
+        for (i in 0 until childCount) {
+            val v = getChildAt(i)
+            val lp = v.layoutParams as? LP ?: continue
+            val x = (lp.c * cw).toInt()
+            val y = (lp.r * ch).toInt()
+            v.layout(x, y, x + v.measuredWidth, y + v.measuredHeight)
+            (v as? WidgetFrame)?.reportSize(v.measuredWidth, v.measuredHeight)
+        }
+    }
+
+    override fun checkLayoutParams(p: ViewGroup.LayoutParams?) = p is LP
+    override fun generateDefaultLayoutParams(): ViewGroup.LayoutParams = LP(0, 0, 1, 1)
+
+    override fun dispatchDraw(canvas: Canvas) {
+        val h = highlight
+        if (h != null) {
+            val cw = cellW()
+            val ch = cellH()
+            val pad = 4 * resources.displayMetrics.density
+            paint.style = Paint.Style.FILL
+            paint.color = highlightColor
+            canvas.drawRoundRect(RectF(h.left * cw + pad, h.top * ch + pad, h.right * cw - pad, h.bottom * ch - pad),
+                pad * 4, pad * 4, paint)
+        }
+        super.dispatchDraw(canvas)
+    }
+}
+
+/** Khung bọc widget: nhận nhấn giữ để kéo/menu mà không phá thao tác của widget. */
+class WidgetFrame(ctx: Context, val hostView: AppWidgetHostView) : FrameLayout(ctx) {
+    var onLong: (() -> Unit)? = null
+    var onDown: (() -> Unit)? = null
+    private var sx = 0f
+    private var sy = 0f
+    private var fired = false
+    private var lastW = 0
+    private var lastH = 0
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+    private val longRun = Runnable { fired = true; onLong?.invoke() }
+
+    init {
+        (hostView.parent as? ViewGroup)?.removeView(hostView)
+        addView(hostView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun track(ev: MotionEvent) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                sx = ev.x; sy = ev.y; fired = false
+                onDown?.invoke()
+                removeCallbacks(longRun)
+                postDelayed(longRun, ViewConfiguration.getLongPressTimeout().toLong())
+            }
+            MotionEvent.ACTION_MOVE -> if (abs(ev.x - sx) > slop || abs(ev.y - sy) > slop) removeCallbacks(longRun)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(longRun)
+        }
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        track(ev)
+        return fired
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked != MotionEvent.ACTION_DOWN) track(ev)
+        return true
+    }
+
+    /** Báo kích thước thật cho widget để nó vẽ đúng (đơn vị dp). */
+    fun reportSize(w: Int, h: Int) {
+        if (w == lastW && h == lastH) return
+        lastW = w; lastH = h
+        val d = resources.displayMetrics.density
+        val wd = (w / d).toInt()
+        val hd = (h / d).toInt()
+        try {
+            @Suppress("DEPRECATION")
+            hostView.updateAppWidgetSize(Bundle(), wd, hd, wd, hd)
+        } catch (e: Exception) {}
     }
 }

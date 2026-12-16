@@ -48,6 +48,12 @@ class Prefs(ctx: Context) {
 
     var initialized by BoolP("init", false)
 
+    var dots by BoolP("dots", true)
+
+    var iconPack: String
+        get() = sp.getString("iconPack", "") ?: ""
+        set(v) { sp.edit().putString("iconPack", v).apply() }
+
     var notes: String
         get() = sp.getString("notes", "") ?: ""
         set(v) { sp.edit().putString("notes", v).apply() }
