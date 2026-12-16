@@ -389,6 +389,7 @@ class MainActivity : Activity() {
                 list.forEach { appMap[it.key] = it }
                 ensureDefaults()
                 bindApps()
+                addNewApps()
                 if (!prefs.autoGrouped) {
                     prefs.autoGrouped = true
                     val g = suggestGroups()
@@ -399,6 +400,34 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    /**
+     * App mới tải về: so với danh sách app đã biết, app nào mới xuất hiện thì đặt ra ô trống
+     * trên màn hình chính (ưu tiên trang chính). Lần chạy đầu chỉ ghi nhớ, không thêm gì.
+     */
+    private fun addNewApps() {
+        val now = apps.map { it.key }.toSet()
+        val known = prefs.sp.getStringSet("knownApps", null)
+        prefs.sp.edit().putStringSet("knownApps", HashSet(now)).apply()
+        if (known == null || !prefs.autoAddNew) return
+        val fresh = apps.filter { it.key !in known }
+        if (fresh.isEmpty()) return
+        val onHome = model.allKeys().toSet()
+        val inFolders = allFolders().flatMap { prefs.list("fa_" + it.removePrefix("f:")) }.toSet()
+        val dockKeys = prefs.list("dock").toSet()
+        val added = ArrayList<String>()
+        var lastPage = -1
+        for (a in fresh) {
+            if (a.key in onHome || a.key in inFolders || a.key in dockKeys || a.key in prefs.hidden) continue
+            val p = model.place(a.key, 1, 1, prefs.homePage.coerceIn(0, model.pageCount() - 1))
+            if (p >= 0) { added.add(a.label); lastPage = p }
+        }
+        if (added.isEmpty()) return
+        syncPages()
+        bindApps()
+        toast(if (added.size == 1) "Đã thêm ${added[0]} ra màn hình chính (trang ${lastPage + 1})"
+            else "Đã thêm ${added.size} app mới ra màn hình chính")
     }
 
     private fun pkgFor(intent: Intent): String? = try {

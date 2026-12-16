@@ -57,6 +57,7 @@ class Prefs(ctx: Context) {
     var folderShape by IntP("folderShape", -1)   // -1 = giống hình biểu tượng
     var folderBg by IntP("folderBg", 0)          // 0 mờ sáng, 1 tối
     var autoGrouped by BoolP("autoGrouped6", false)
+    var autoAddNew by BoolP("autoAddNew", true)
 
     var pages by IntP("pages", 1)
     /** 0 = hẹn giờ tắt màn hình (giữ vân tay, ngân hàng), 1 = quản trị thiết bị */
