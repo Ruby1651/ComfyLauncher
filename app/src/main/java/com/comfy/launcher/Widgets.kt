@@ -151,11 +151,11 @@ class GestureFrame(ctx: Context) : FrameLayout(ctx) {
         val dy = ev.y - downY
         if (!fired && abs(dy) > slop && abs(dy) > abs(dx) * 1.3f) {
             if (dy < 0 && interceptUp()) {
-                if (trackMove != null && trackUpEnabled()) { fired = true; tracking = true; return true }
+                if (trackMove != null && trackUpEnabled()) { fired = true; tracking = true; parent?.requestDisallowInterceptTouchEvent(true); return true }
                 if (swipeUpAction != null) { fired = true; swipeUpAction?.invoke(); return true }
             }
             if (dy > 0 && interceptDown()) {
-                if (trackMove != null && trackDownEnabled()) { fired = true; tracking = true; return true }
+                if (trackMove != null && trackDownEnabled()) { fired = true; tracking = true; parent?.requestDisallowInterceptTouchEvent(true); return true }
                 if (swipeDownAction != null) { fired = true; swipeDownAction?.invoke(); return true }
             }
         }

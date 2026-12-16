@@ -1,6 +1,11 @@
-# COMFY Launcher — V7
+# COMFY Launcher — V8
 
 Launcher Android lấy cảm hứng từ Microsoft Launcher.
+
+## Mới trong V8
+- Sửa ngăn ứng dụng bị tuột xuống khi vuốt lên.
+- Thả widget lên chỗ có app: app tự dời sang ô trống để nhường chỗ.
+- Nhấn giữ widget → khung 4 tay cầm, kéo từng cạnh để chỉnh kích thước theo ô.
 
 ## Mới trong V7
 - **App mới tải về tự hiện ở màn hình chính** (ô trống đầu tiên, ưu tiên trang chính; hết chỗ thì sang trang mới). Bật/tắt trong Cài đặt → Màn hình chính.
@@ -66,7 +71,7 @@ Launcher Android lấy cảm hứng từ Microsoft Launcher.
 1. Tạo repo mới trên GitHub, ví dụ `ComfyLauncher`.
 2. Tải toàn bộ nội dung thư mục này lên repo (giữ nguyên thư mục `.github`).
 3. Vào tab **Actions** → đợi "Build COMFY Launcher APK" chạy xong (dấu ✅).
-4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V7` → giải nén ra file APK → cài lên điện thoại.
+4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V8` → giải nén ra file APK → cài lên điện thoại.
 
 ## Sau khi cài
 1. Mở app **COMFY Launcher** (biểu tượng chú lừa) → bấm "Đặt COMFY làm launcher mặc định" → chọn COMFY Launcher.

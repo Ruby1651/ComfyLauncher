@@ -158,6 +158,7 @@ class MainActivity : Activity() {
     private var overview = false
 
     private var popupView: View? = null
+    private var resizeView: View? = null
     private var folderView: View? = null
     private var openFolderId: String? = null
     private var dragMoved = false
@@ -228,6 +229,7 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         if (Intent.ACTION_MAIN == intent.action) {
             when {
+                resizeView != null -> closeResize()
                 popupView != null -> dismissPopup()
                 folderView != null -> closeFolder()
                 selecting -> exitSelect()
@@ -241,6 +243,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            resizeView != null -> closeResize()
             popupView != null -> dismissPopup()
             folderView != null -> closeFolder()
             selecting -> exitSelect()
@@ -553,11 +556,10 @@ class MainActivity : Activity() {
         f.onLong = {
             markIconLongPress()
             haptic(f)
-            if (!prefs.lockLayout) startDrag(listOf(key), f, false, false, null)
-            showPopup(f, emptyList(), listOfNotNull(
-                if (!prefs.lockLayout) PopAction("resize", "Kích thước") { resizeWidget(key) } else null,
-                PopAction("trash", "Xóa widget") { removeWidget(id, key) }
-            ))
+            if (!prefs.lockLayout) {
+                startDrag(listOf(key), f, false, false, null)
+                showResize(id, key)
+            } else showPopup(f, emptyList(), listOf(PopAction("trash", "Xóa widget") { removeWidget(id, key) }))
         }
         widgetViews[id] = f
         return f
@@ -869,7 +871,11 @@ class MainActivity : Activity() {
 
     private fun settleDrawer(vy: Float) {
         val h = root.height.toFloat()
-        val open = if (abs(vy) > 1000f) vy < 0 else drawer.translationY < h * 0.5f
+        val open = when {
+            vy < -250f -> true            // đang đi lên → mở hẳn
+            vy > 600f -> false            // vuốt xuống rõ ràng → đóng
+            else -> drawer.translationY < h * 0.8f
+        }
         if (open) {
             drawer.animate().translationY(0f).alpha(1f).setDuration(180)
                 .setInterpolator(DecelerateInterpolator()).start()
@@ -1078,6 +1084,7 @@ class MainActivity : Activity() {
         overview = false
         popupView = null
         folderView = null
+        resizeView = null
         openFolderId = null
         if (prefs.hideStatus) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
@@ -1785,6 +1792,7 @@ class MainActivity : Activity() {
                 if (!dragMoved && hypot(e.x - info.sx, e.y - info.sy) > dp(24)) {
                     dragMoved = true
                     dismissPopup()
+                    closeResize()
                     if (info.fromDrawer) closeDrawer(true)
                     if (info.fromFolder != null) closeFolder()
                     if (overview) exitOverview()
@@ -1881,9 +1889,11 @@ class MainActivity : Activity() {
         val l = model.load(page)
         val except = info.keys.toSet()
         val occ = model.occupant(l, r, c, except)
+        val isWidget = info.keys.size == 1 && info.keys[0].startsWith("w:")
         g.highlightColor = when {
-            info.spanX == 1 && info.spanY == 1 && occ != null && !occ.key.startsWith("w:") -> 0x664CAF50
+            !isWidget && info.spanX == 1 && info.spanY == 1 && occ != null && !occ.key.startsWith("w:") -> 0x664CAF50
             model.fits(l, r, c, info.spanX, info.spanY, except) -> 0x554F8CFF
+            isWidget && canPush(l, Cell(r, c, info.spanX, info.spanY, info.keys[0]), except) -> 0x554F8CFF
             info.keys.size > 1 -> 0x554F8CFF
             else -> 0x55FF4D4F
         }
@@ -1924,6 +1934,21 @@ class MainActivity : Activity() {
         val except = keys.toSet()
         val l = model.load(page)
         val occ = model.occupant(l, r, c, except)
+
+        val isWidget = keys.size == 1 && keys[0].startsWith("w:")
+        if (isWidget) {
+            if (model.fits(l, r, c, info.spanX, info.spanY, except)) {
+                detachSource(info)
+                val fresh = model.load(page)
+                fresh.add(Cell(r, c, info.spanX, info.spanY, keys[0]))
+                model.save(page, fresh)
+                bindApps()
+            } else if (canPush(l, Cell(r, c, info.spanX, info.spanY, keys[0]), except)) {
+                detachSource(info)
+                placeWithPush(page, keys[0], r, c, info.spanX, info.spanY)
+            } else toast("Không thể đè lên widget khác")
+            return
+        }
 
         // Thả chồng lên một icon → gom thành thư mục
         if (occ != null && !occ.key.startsWith("w:") && info.spanX == 1 && info.spanY == 1) {
@@ -2149,6 +2174,153 @@ class MainActivity : Activity() {
         widgetViews.remove(id)
         try { host.deleteAppWidgetId(id) } catch (e: Exception) {}
         bindApps()
+    }
+
+    private fun overlaps(a: Cell, b: Cell) =
+        a.r < b.r + b.sy && b.r < a.r + a.sy && a.c < b.c + b.sx && b.c < a.c + a.sx
+
+    /** Có thể đặt [t] bằng cách đẩy các app/thư mục bị đè sang chỗ khác không? (không được đè widget khác) */
+    private fun canPush(l: List<Cell>, t: Cell, except: Set<String>): Boolean {
+        if (t.r < 0 || t.c < 0 || t.r + t.sy > prefs.rows || t.c + t.sx > prefs.cols) return false
+        return l.none { it.key !in except && it.key != t.key && it.key.startsWith("w:") && overlaps(it, t) }
+    }
+
+    /**
+     * Đặt widget vào vùng (r, c, sx, sy) trên trang [p]; các app/thư mục bị đè tự nhảy sang ô trống
+     * gần nhất (hết chỗ thì sang trang khác) để nhường chỗ.
+     */
+    private fun placeWithPush(p: Int, key: String, r: Int, c: Int, sx: Int, sy: Int): Boolean {
+        val t = Cell(r, c, sx, sy, key)
+        val l = model.load(p).filter { it.key != key }.toMutableList()
+        val hit = l.filter { overlaps(it, t) }
+        if (hit.any { it.key.startsWith("w:") }) { toast("Không thể đè lên widget khác"); return false }
+        l.removeAll(hit.toSet())
+        l.add(t)
+        val overflow = ArrayList<Cell>()
+        for (h in hit) {
+            val pos = model.firstFree(l, h.sx, h.sy, emptySet(), h.r * prefs.cols + h.c)
+            if (pos != null) l.add(Cell(pos.first, pos.second, h.sx, h.sy, h.key)) else overflow.add(h)
+        }
+        model.save(p, l)
+        for (o in overflow) model.place(o.key, o.sx, o.sy, p)
+        syncPages()
+        bindApps()
+        return true
+    }
+
+    private fun closeResize() {
+        val v = resizeView ?: return
+        resizeView = null
+        overlay.removeView(v)
+        if (overlay.childCount == 0) overlay.visibility = View.GONE
+    }
+
+    /** Khung chỉnh cỡ widget: kéo 4 cạnh để to/nhỏ, dài/ngắn theo ô; chạm ra ngoài để xong. */
+    private fun showResize(id: Int, key: String) {
+        dismissPopup()
+        closeResize()
+        val found = model.findCell(key) ?: return
+        val page = found.first
+        val cell = found.second
+        val grid = pageGrids.getOrNull(page) ?: return
+        if (grid.width == 0) return
+        val rl = IntArray(2)
+        root.getLocationOnScreen(rl)
+        val gl = IntArray(2)
+        grid.getLocationOnScreen(gl)
+        val gx = (gl[0] - rl[0]).toFloat()
+        val gy = (gl[1] - rl[1]).toFloat()
+        val cw = grid.cellW()
+        val ch = grid.cellH()
+        val rect = floatArrayOf(gx + cell.c * cw, gy + cell.r * ch, gx + (cell.c + cell.sx) * cw, gy + (cell.r + cell.sy) * ch)
+
+        val scrim = FrameLayout(this)
+        scrim.isClickable = true
+        scrim.setOnClickListener { closeResize() }
+        val frame = View(this)
+        frame.background = GradientDrawable().apply {
+            setColor(0x224F8CFF); setStroke(dp(2), ACCENT); cornerRadius = dp(18).toFloat()
+        }
+        scrim.addView(frame, FrameLayout.LayoutParams(1, 1))
+        val hs = dp(26)
+        val handles = (0 until 4).map {
+            val hv = View(this)
+            hv.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(dp(3), ACCENT)
+            }
+            hv.elevation = dp(4).toFloat()
+            scrim.addView(hv, FrameLayout.LayoutParams(hs, hs))
+            hv
+        }
+        val del = ImageView(this)
+        del.setImageDrawable(LineIcon("trash", Color.WHITE))
+        del.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xE6202124.toInt()) }
+        del.setPadding(dp(8), dp(8), dp(8), dp(8))
+        del.elevation = dp(4).toFloat()
+        del.setOnClickListener { closeResize(); removeWidget(id, key) }
+        scrim.addView(del, FrameLayout.LayoutParams(dp(36), dp(36)))
+
+        fun place() {
+            val w = (rect[2] - rect[0]).toInt()
+            val h = (rect[3] - rect[1]).toInt()
+            frame.layoutParams = FrameLayout.LayoutParams(w, h)
+            frame.translationX = rect[0]
+            frame.translationY = rect[1]
+            val cx = (rect[0] + rect[2]) / 2
+            val cy = (rect[1] + rect[3]) / 2
+            val pts = listOf(rect[0] to cy, cx to rect[1], rect[2] to cy, cx to rect[3])
+            for (i in 0 until 4) {
+                handles[i].translationX = pts[i].first - hs / 2f
+                handles[i].translationY = pts[i].second - hs / 2f
+            }
+            del.translationX = rect[2] - dp(18)
+            del.translationY = rect[1] - dp(46)
+        }
+        place()
+
+        val minW = cw * 0.8f
+        val minH = ch * 0.8f
+        val maxR = gx + prefs.cols * cw
+        val maxB = gy + prefs.rows * ch
+        handles.forEachIndexed { i, hv ->
+            var sx = 0f
+            var sy = 0f
+            val start = FloatArray(4)
+            hv.setOnTouchListener { _, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        sx = e.rawX; sy = e.rawY
+                        System.arraycopy(rect, 0, start, 0, 4)
+                        haptic(hv)
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = e.rawX - sx
+                        val dy = e.rawY - sy
+                        when (i) {
+                            0 -> rect[0] = (start[0] + dx).coerceIn(gx, rect[2] - minW)
+                            1 -> rect[1] = (start[1] + dy).coerceIn(gy, rect[3] - minH)
+                            2 -> rect[2] = (start[2] + dx).coerceIn(rect[0] + minW, maxR)
+                            3 -> rect[3] = (start[3] + dy).coerceIn(rect[1] + minH, maxB)
+                        }
+                        place()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        // Bắt dính vào ô gần nhất
+                        val c0 = Math.round((rect[0] - gx) / cw).coerceIn(0, prefs.cols - 1)
+                        val c1 = Math.round((rect[2] - gx) / cw).coerceIn(c0 + 1, prefs.cols)
+                        val r0 = Math.round((rect[1] - gy) / ch).coerceIn(0, prefs.rows - 1)
+                        val r1 = Math.round((rect[3] - gy) / ch).coerceIn(r0 + 1, prefs.rows)
+                        val ok = placeWithPush(page, key, r0, c0, c1 - c0, r1 - r0)
+                        if (ok) haptic(hv)
+                        main.postDelayed({ showResize(id, key) }, 120)
+                    }
+                }
+                true
+            }
+        }
+        overlay.addView(scrim, FrameLayout.LayoutParams(MATCH, MATCH))
+        overlay.visibility = View.VISIBLE
+        resizeView = scrim
     }
 
     private fun resizeWidget(key: String) {
