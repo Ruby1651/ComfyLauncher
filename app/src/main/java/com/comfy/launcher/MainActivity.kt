@@ -996,7 +996,35 @@ class MainActivity : Activity() {
     // ================================================================ tắt màn hình
 
     private fun lockScreen() {
-        if (prefs.lockMethod == 1) lockByAdmin() else lockByTimeout()
+        when (prefs.lockMethod) {
+            1 -> lockByAdmin()
+            2 -> lockByAccessibility()
+            else -> lockByTimeout()
+        }
+    }
+
+    /** Tắt ngay bằng lệnh khóa của hệ thống (như nút nguồn) — mở lại vẫn dùng vân tay. */
+    private fun lockByAccessibility() {
+        val svc = LockService.instance
+        if (svc != null && android.os.Build.VERSION.SDK_INT >= 28) {
+            if (svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)) return
+        }
+        if (android.os.Build.VERSION.SDK_INT < 28) { toast("Cần Android 9 trở lên"); return }
+        AlertDialog.Builder(this)
+            .setTitle("Bật tắt màn hình tức thì")
+            .setMessage("Vào Cài đặt → Hỗ trợ tiếp cận (Trợ năng) → Ứng dụng đã cài đặt → COMFY Launcher → Bật.\n\n" +
+                "Nếu nút bật bị mờ (\"Cài đặt bị hạn chế\"): vào Thông tin ứng dụng COMFY → menu ⋮ góc trên → \"Cho phép cài đặt bị hạn chế\", rồi quay lại bật.\n\n" +
+                "COMFY không đọc nội dung màn hình. Nếu app ngân hàng nào báo lỗi, đổi lại cách \"Hẹn giờ\" trong Cài đặt COMFY → Cử chỉ (COMFY sẽ tự tắt Trợ năng).")
+            .setPositiveButton("Mở Trợ năng") { _, _ ->
+                try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) {}
+            }
+            .setNeutralButton("Thông tin ứng dụng") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                } catch (e: Exception) {}
+            }
+            .setNegativeButton("Để sau", null)
+            .show()
     }
 
     private fun lockByTimeout() {

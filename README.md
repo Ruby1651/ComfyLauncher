@@ -1,6 +1,9 @@
-# COMFY Launcher — V8
+# COMFY Launcher — V9
 
 Launcher Android lấy cảm hứng từ Microsoft Launcher.
+
+## Mới trong V9
+- Cách tắt màn hình thứ 3: **Trợ năng** (tắt ngay, giữ vân tay) — dịch vụ tối thiểu, không đọc màn hình; đổi cách khác thì COMFY tự tắt Trợ năng.
 
 ## Mới trong V8
 - Sửa ngăn ứng dụng bị tuột xuống khi vuốt lên.
@@ -71,7 +74,7 @@ Launcher Android lấy cảm hứng từ Microsoft Launcher.
 1. Tạo repo mới trên GitHub, ví dụ `ComfyLauncher`.
 2. Tải toàn bộ nội dung thư mục này lên repo (giữ nguyên thư mục `.github`).
 3. Vào tab **Actions** → đợi "Build COMFY Launcher APK" chạy xong (dấu ✅).
-4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V8` → giải nén ra file APK → cài lên điện thoại.
+4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V9` → giải nén ra file APK → cài lên điện thoại.
 
 ## Sau khi cài
 1. Mở app **COMFY Launcher** (biểu tượng chú lừa) → bấm "Đặt COMFY làm launcher mặc định" → chọn COMFY Launcher.

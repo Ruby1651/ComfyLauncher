@@ -11,8 +11,8 @@ android {
         applicationId = "com.comfy.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "V8"
+        versionCode = 9
+        versionName = "V9"
     }
 
     // Khóa ký cố định để các bản V2, V3… cài đè lên được mà không mất bố cục.

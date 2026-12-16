@@ -144,7 +144,7 @@ class SettingsActivity : Activity() {
         icon.setImageDrawable(applicationInfo.loadIcon(packageManager))
         head.addView(icon, LinearLayout.LayoutParams(dp(52), dp(52)))
         val name = TextView(this)
-        name.text = "COMFY Launcher\nPhiên bản V8"
+        name.text = "COMFY Launcher\nPhiên bản V9"
         name.textSize = 16f
         name.setTextColor(Color.WHITE)
         name.setPadding(dp(14), 0, 0, 0)
@@ -168,8 +168,8 @@ class SettingsActivity : Activity() {
         item("swipe", 0, "Cử chỉ", "Vuốt, nhấn đúp, hai ngón, chụm, tắt màn hình") { open("gestures") }
         item("bell", 0, "Chấm thông báo", "Hiện chấm trên biểu tượng có thông báo") { open("feed") }
         item("backup", 0, "Sao lưu và khôi phục", "Lưu bố cục ra file hoặc khôi phục lại") { open("backup") }
-        item("info", 0, "Giới thiệu", "COMFY Launcher V8") {
-            AlertDialog.Builder(this).setTitle("COMFY Launcher V8")
+        item("info", 0, "Giới thiệu", "COMFY Launcher V9") {
+            AlertDialog.Builder(this).setTitle("COMFY Launcher V9")
                 .setMessage("Launcher do bạn tự làm, lấy cảm hứng từ Microsoft Launcher và Nova Launcher.\n\nMã nguồn: github.com/Ruby1651/ComfyLauncher")
                 .setPositiveButton("OK", null).show()
         }
@@ -334,10 +334,26 @@ class SettingsActivity : Activity() {
 
         section("Tắt màn hình")
         val methods = arrayOf(
-            "Hẹn giờ tắt màn hình (giữ vân tay, app ngân hàng) — khuyên dùng",
-            "Quản trị thiết bị (tắt ngay, có thể mất vân tay lần mở kế tiếp)"
+            "Hẹn giờ (chậm vài giây · giữ vân tay · an toàn cho ngân hàng)",
+            "Quản trị thiết bị (tắt ngay · có thể phải nhập PIN thay vân tay)",
+            "Trợ năng (tắt ngay · giữ vân tay · vài app ngân hàng có thể chặn)"
         )
-        choice("Cách tắt màn hình", methods, prefs.lockMethod) { prefs.lockMethod = it }
+        choice("Cách tắt màn hình", methods, prefs.lockMethod) {
+            prefs.lockMethod = it
+            // Bỏ cách Trợ năng → COMFY tự tắt dịch vụ để app ngân hàng không còn thấy
+            if (it != 2 && android.os.Build.VERSION.SDK_INT >= 24) try { LockService.instance?.disableSelf() } catch (e: Exception) {}
+        }
+        if (prefs.lockMethod == 2) {
+            val on = LockService.instance != null
+            item(if (on) "check" else "lock", 0, "Trợ năng COMFY: " + if (on) "Đang bật" else "Chưa bật",
+                if (on) "Chạm 2 lần là màn hình tắt ngay, mở lại bằng vân tay" else "Chạm để mở Hỗ trợ tiếp cận → COMFY Launcher → Bật") {
+                try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) {}
+            }
+            note("Nếu nút bật bị mờ: Thông tin ứng dụng COMFY → ⋮ → \"Cho phép cài đặt bị hạn chế\". Nếu app ngân hàng báo lỗi, chọn lại cách \"Hẹn giờ\" — COMFY sẽ tự tắt Trợ năng.")
+            item("info", 0, "Mở Thông tin ứng dụng COMFY", "Dùng khi gặp \"Cài đặt bị hạn chế\"") {
+                try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } catch (e: Exception) {}
+            }
+        }
         if (prefs.lockMethod == 0) {
             val can = Settings.System.canWrite(this)
             item(if (can) "check" else "lock", 0,
@@ -399,7 +415,7 @@ class SettingsActivity : Activity() {
                 startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/json")
-                    .putExtra(Intent.EXTRA_TITLE, "COMFY-backup-V8.json"), REQ_EXPORT)
+                    .putExtra(Intent.EXTRA_TITLE, "COMFY-backup-V9.json"), REQ_EXPORT)
             } catch (e: Exception) { toast("Máy không hỗ trợ") }
         }
         item("restore", 0, "Khôi phục", "Chọn file sao lưu để khôi phục bố cục") {

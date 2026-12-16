@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">COMFY Launcher</string>
     <string name="admin_desc">COMFY Launcher chỉ dùng quyền này để tắt màn hình khi bạn chạm 2 lần vào màn hình chính. Không đọc dữ liệu, không xóa hay thay đổi gì trên máy.</string>
+    <string name="a11y_desc">COMFY Launcher chỉ dùng quyền này để khóa màn hình ngay khi bạn chạm 2 lần (giống bấm nút nguồn, mở lại vẫn dùng vân tay). Không đọc nội dung màn hình, không thu thập dữ liệu.</string>
 </resources>
