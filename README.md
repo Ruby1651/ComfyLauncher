@@ -1,6 +1,9 @@
-# COMFY Launcher — V11
+# COMFY Launcher — V12
 
 Launcher Android lấy cảm hứng từ Microsoft Launcher.
+
+## Mới trong V12
+- Kéo đổi thứ tự các trang: vào chế độ tổng quan, nhấn giữ ảnh thu nhỏ của trang rồi kéo sang trái/phải.
 
 ## Mới trong V11
 - Đế có ô cố định: kéo 1 icon ra, các icon khác đứng yên; thả vào đế đúng ô; kéo đổi chỗ trong đế.
@@ -88,7 +91,7 @@ Launcher Android lấy cảm hứng từ Microsoft Launcher.
 1. Tạo repo mới trên GitHub, ví dụ `ComfyLauncher`.
 2. Tải toàn bộ nội dung thư mục này lên repo (giữ nguyên thư mục `.github`).
 3. Vào tab **Actions** → đợi "Build COMFY Launcher APK" chạy xong (dấu ✅).
-4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V11` → giải nén ra file APK → cài lên điện thoại.
+4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V12` → giải nén ra file APK → cài lên điện thoại.
 
 ## Sau khi cài
 1. Mở app **COMFY Launcher** (biểu tượng chú lừa) → bấm "Đặt COMFY làm launcher mặc định" → chọn COMFY Launcher.

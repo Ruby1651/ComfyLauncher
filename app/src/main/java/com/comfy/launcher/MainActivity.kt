@@ -23,6 +23,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -66,6 +67,7 @@ import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
@@ -165,6 +167,8 @@ class MainActivity : Activity() {
     private lateinit var overviewTop: LinearLayout
     private lateinit var overviewBottom: LinearLayout
     private lateinit var overlay: FrameLayout
+    private lateinit var pageStrip: RecyclerView
+    private val stripOrder = ArrayList<Int>()
     private lateinit var dropBar: LinearLayout
     private lateinit var dropRemove: LinearLayout
     private lateinit var dropUninstall: LinearLayout
@@ -1261,6 +1265,7 @@ class MainActivity : Activity() {
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 buildDots()
+                if (overview) pageStrip.adapter?.notifyDataSetChanged()
             }
         })
         pagerBox.addView(pager, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -1289,6 +1294,8 @@ class MainActivity : Activity() {
         root.addView(overviewTop, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
         overviewBottom = buildOverviewBottom()
         root.addView(overviewBottom, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        pageStrip = buildPageStrip()
+        root.addView(pageStrip, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
         drawer = buildDrawer()
         drawer.visibility = View.INVISIBLE
@@ -1321,6 +1328,10 @@ class MainActivity : Activity() {
             overviewTop.setPadding(dp(16), insetTop + dp(10), dp(16), dp(10))
             dropBar.setPadding(0, insetTop + dp(8), 0, 0)
             overviewBottom.setPadding(dp(8), dp(10), dp(8), insetBottom + dp(14))
+            (pageStrip.layoutParams as? FrameLayout.LayoutParams)?.let {
+                it.bottomMargin = insetBottom + dp(112)
+                pageStrip.layoutParams = it
+            }
             ins
         }
         setContentView(root)
@@ -1768,8 +1779,14 @@ class MainActivity : Activity() {
         pagerBox.foreground = GradientDrawable().apply {
             setStroke(dp(2), 0xCCFFFFFF.toInt()); cornerRadius = dp(24).toFloat()
         }
-        pagerBox.animate().scaleX(0.78f).scaleY(0.78f).setDuration(220)
+        pagerBox.pivotX = pagerBox.width / 2f
+        pagerBox.pivotY = pagerBox.height * 0.32f
+        pagerBox.animate().scaleX(0.7f).scaleY(0.7f).setDuration(220)
             .setInterpolator(DecelerateInterpolator()).start()
+        refreshStrip()
+        pageStrip.alpha = 0f
+        pageStrip.visibility = View.VISIBLE
+        pageStrip.animate().alpha(1f).setDuration(220).start()
         dock.animate().alpha(0f).setDuration(160).start()
         for (v in listOf(overviewTop, overviewBottom)) {
             v.alpha = 0f
@@ -1785,11 +1802,131 @@ class MainActivity : Activity() {
         pagerBox.foreground = null
         pagerBox.animate().scaleX(1f).scaleY(1f).setDuration(200)
             .setInterpolator(DecelerateInterpolator()).start()
+        pageStrip.animate().alpha(0f).setDuration(150).withEndAction { pageStrip.visibility = View.GONE }.start()
         dock.animate().alpha(1f).setDuration(200).start()
         for (v in listOf(overviewTop, overviewBottom)) {
             v.animate().alpha(0f).setDuration(160).withEndAction { v.visibility = View.GONE }.start()
         }
         buildDots()
+    }
+
+    // ================================================================ kéo đổi thứ tự trang
+
+    private fun pageThumb(p: Int, w: Int, h: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val cw = w / prefs.cols.toFloat()
+        val ch = h / prefs.rows.toFloat()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = 0x55FFFFFF
+        for (cell in model.load(p)) {
+            val l = cell.c * cw
+            val t = cell.r * ch
+            if (cell.key.startsWith("w:")) {
+                c.drawRoundRect(RectF(l + 2, t + 2, l + cell.sx * cw - 2, t + cell.sy * ch - 2), 8f, 8f, paint)
+                continue
+            }
+            val a = item(cell.key) ?: continue
+            val sz = minOf(cw, ch) * 0.7f
+            val d = a.icon.constantState?.newDrawable(resources)?.mutate() ?: continue
+            val x = l + (cw - sz) / 2f
+            val y = t + (ch - sz) / 2f
+            d.setBounds(x.toInt(), y.toInt(), (x + sz).toInt(), (y + sz).toInt())
+            d.draw(c)
+        }
+        return bmp
+    }
+
+    private fun refreshStrip() {
+        stripOrder.clear()
+        for (i in 0 until model.pageCount()) stripOrder.add(i)
+        pageStrip.adapter?.notifyDataSetChanged()
+    }
+
+    /** Dải ảnh thu nhỏ các trang trong chế độ tổng quan: chạm để tới trang, nhấn giữ rồi kéo để đổi thứ tự. */
+    private fun buildPageStrip(): RecyclerView {
+        val rv = RecyclerView(this)
+        rv.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        rv.clipToPadding = false
+        rv.setPadding(dp(16), 0, dp(16), 0)
+        rv.overScrollMode = View.OVER_SCROLL_NEVER
+        val cardW = dp(64)
+        val cardH = (cardW * 1.55f).toInt()
+        val adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun getItemCount() = stripOrder.size
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                val box = LinearLayout(this@MainActivity)
+                box.orientation = LinearLayout.VERTICAL
+                box.gravity = Gravity.CENTER_HORIZONTAL
+                box.setPadding(dp(5), dp(4), dp(5), dp(4))
+                val img = ImageView(this@MainActivity)
+                img.id = View.generateViewId()
+                img.setPadding(dp(4), dp(4), dp(4), dp(4))
+                box.addView(img, LinearLayout.LayoutParams(cardW, cardH))
+                val lab = TextView(this@MainActivity)
+                lab.textSize = 11f
+                lab.setTextColor(Color.WHITE)
+                lab.gravity = Gravity.CENTER
+                shadow(lab)
+                box.addView(lab, LinearLayout.LayoutParams(cardW, WRAP).apply { topMargin = dp(4) })
+                box.tag = img to lab
+                return object : RecyclerView.ViewHolder(box) {}
+            }
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                @Suppress("UNCHECKED_CAST")
+                val (img, lab) = holder.itemView.tag as Pair<ImageView, TextView>
+                val page = stripOrder[position]
+                val cur = page == currentPage()
+                img.background = GradientDrawable().apply {
+                    setColor(0x33FFFFFF); cornerRadius = dp(10).toFloat()
+                    setStroke(dp(if (cur) 2 else 1), if (cur) Color.WHITE else 0x55FFFFFF)
+                }
+                img.setImageBitmap(pageThumb(page, cardW - dp(8), cardH - dp(8)))
+                lab.text = (if (page == prefs.homePage) "⌂ " else "") + "Trang ${position + 1}"
+                holder.itemView.setOnClickListener { pager.setCurrentItem(homeStart + page, true) }
+            }
+        }
+        rv.adapter = adapter
+        val cb = object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0) {
+            override fun onMove(r: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
+                val f = vh.bindingAdapterPosition
+                val t = target.bindingAdapterPosition
+                if (f < 0 || t < 0) return false
+                java.util.Collections.swap(stripOrder, f, t)
+                adapter.notifyItemMoved(f, t)
+                haptic(r)
+                return true
+            }
+            override fun onSwiped(vh: RecyclerView.ViewHolder, direction: Int) {}
+            override fun onSelectedChanged(vh: RecyclerView.ViewHolder?, actionState: Int) {
+                super.onSelectedChanged(vh, actionState)
+                if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && vh != null) {
+                    haptic(vh.itemView)
+                    vh.itemView.animate().scaleX(1.12f).scaleY(1.12f).setDuration(120).start()
+                }
+            }
+            override fun clearView(r: RecyclerView, vh: RecyclerView.ViewHolder) {
+                super.clearView(r, vh)
+                vh.itemView.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                r.post { applyPageOrder() }
+            }
+        }
+        ItemTouchHelper(cb).attachToRecyclerView(rv)
+        rv.visibility = View.GONE
+        return rv
+    }
+
+    private fun applyPageOrder() {
+        if (stripOrder == (0 until stripOrder.size).toList()) return
+        val order = ArrayList(stripOrder)
+        val oldCur = currentPage()
+        model.reorder(order)
+        prefs.homePage = order.indexOf(prefs.homePage).coerceAtLeast(0)
+        val newCur = order.indexOf(oldCur).coerceAtLeast(0)
+        buildUi(newCur)
+        bindApps()
+        root.post { enterOverview() }
+        toast("Đã đổi thứ tự trang")
     }
 
     private fun wallpaperMenu() {

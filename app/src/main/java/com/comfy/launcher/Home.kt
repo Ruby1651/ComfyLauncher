@@ -117,6 +117,12 @@ class HomeModel(private val prefs: Prefs) {
         return np
     }
 
+    /** Đổi thứ tự trang: order[i] = trang cũ sẽ nằm ở vị trí i. */
+    fun reorder(order: List<Int>) {
+        val pages = order.map { load(it) }
+        pages.forEachIndexed { i, l -> save(i, l) }
+    }
+
     /** Chuyển dữ liệu từ bản V1–V3 (danh sách tuần tự) sang lưới ô. */
     fun migrate() {
         if (prefs.sp.contains("g_0")) return
