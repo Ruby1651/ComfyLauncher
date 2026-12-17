@@ -59,6 +59,8 @@ class Prefs(ctx: Context) {
     var autoGrouped by BoolP("autoGrouped6", false)
     var autoAddNew by BoolP("autoAddNew", true)
     var instantDark by BoolP("instantDark", true)
+    var sysClockOn by BoolP("sysClockOn", false)
+    var sysSearchOn by BoolP("sysSearchOn", false)
 
     var pages by IntP("pages", 1)
     /** 0 = hẹn giờ tắt màn hình (giữ vân tay, ngân hàng), 1 = quản trị thiết bị */

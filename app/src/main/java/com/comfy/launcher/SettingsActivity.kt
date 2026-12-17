@@ -144,7 +144,7 @@ class SettingsActivity : Activity() {
         icon.setImageDrawable(applicationInfo.loadIcon(packageManager))
         head.addView(icon, LinearLayout.LayoutParams(dp(52), dp(52)))
         val name = TextView(this)
-        name.text = "COMFY Launcher\nPhiên bản V12"
+        name.text = "COMFY Launcher\nPhiên bản V13"
         name.textSize = 16f
         name.setTextColor(Color.WHITE)
         name.setPadding(dp(14), 0, 0, 0)
@@ -168,8 +168,8 @@ class SettingsActivity : Activity() {
         item("swipe", 0, "Cử chỉ", "Vuốt, nhấn đúp, hai ngón, chụm, tắt màn hình") { open("gestures") }
         item("bell", 0, "Chấm thông báo", "Hiện chấm trên biểu tượng có thông báo") { open("feed") }
         item("backup", 0, "Sao lưu và khôi phục", "Lưu bố cục ra file hoặc khôi phục lại") { open("backup") }
-        item("info", 0, "Giới thiệu", "COMFY Launcher V12") {
-            AlertDialog.Builder(this).setTitle("COMFY Launcher V12")
+        item("info", 0, "Giới thiệu", "COMFY Launcher V13") {
+            AlertDialog.Builder(this).setTitle("COMFY Launcher V13")
                 .setMessage("Launcher do bạn tự làm, lấy cảm hứng từ Microsoft Launcher và Nova Launcher.\n\nMã nguồn: github.com/Ruby1651/ComfyLauncher")
                 .setPositiveButton("OK", null).show()
         }
@@ -208,7 +208,6 @@ class SettingsActivity : Activity() {
             prefs.folderShape = if (w == 0) -1 else w
         }
         choice("Nền thư mục", arrayOf("Kính mờ sáng", "Tối sang trọng"), prefs.folderBg) { prefs.folderBg = it }
-        toggle("Mở thư mục toàn màn hình", prefs.folderFull) { prefs.folderFull = it }
         section("Gói biểu tượng")
         val packs = IconPack.installed(this)
         val packNames = arrayOf("Mặc định (không dùng gói)") + packs.map { it.second }.toTypedArray()
@@ -298,7 +297,7 @@ class SettingsActivity : Activity() {
     // ---------------------------------------------------------------- đế
 
     private fun buildDock() {
-        slider("Số ô trên đế", 3, 7, prefs.dockMax, { "$it ô" }) { prefs.dockMax = it }
+        note("Số ô trên đế bằng số cột của màn hình chính, để icon đế thẳng hàng với icon ở trên.")
         toggle("Nền mờ cho đế", prefs.dockBg) { prefs.dockBg = it }
         note("Kéo app từ màn hình chính hoặc ngăn ứng dụng thả xuống đế để thêm; kéo app trên đế ra màn hình chính để bỏ ra.")
     }
@@ -418,7 +417,7 @@ class SettingsActivity : Activity() {
                 startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/json")
-                    .putExtra(Intent.EXTRA_TITLE, "COMFY-backup-V12.json"), REQ_EXPORT)
+                    .putExtra(Intent.EXTRA_TITLE, "COMFY-backup-V13.json"), REQ_EXPORT)
             } catch (e: Exception) { toast("Máy không hỗ trợ") }
         }
         item("restore", 0, "Khôi phục", "Chọn file sao lưu để khôi phục bố cục") {

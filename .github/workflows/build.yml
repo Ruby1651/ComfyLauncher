@@ -28,17 +28,17 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk "out/COMFY-Launcher-V12.apk"
+          cp app/build/outputs/apk/release/*.apk "out/COMFY-Launcher-V13.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: COMFY-Launcher-V12
-          path: out/COMFY-Launcher-V12.apk
+          name: COMFY-Launcher-V13
+          path: out/COMFY-Launcher-V13.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v12
-          name: COMFY Launcher V12
-          files: out/COMFY-Launcher-V12.apk
+          tag_name: v13
+          name: COMFY Launcher V13
+          files: out/COMFY-Launcher-V13.apk
           make_latest: true

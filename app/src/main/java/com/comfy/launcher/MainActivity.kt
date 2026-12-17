@@ -92,7 +92,8 @@ private const val HOST_ID = 0x434F4D
 /** Thông tin khi đang kéo. fromFolder = id thư mục nguồn (nếu kéo ra từ thư mục). */
 class DragInfo(
     val keys: List<String>, val fromDrawer: Boolean, val fromDock: Boolean, val fromFolder: String?,
-    val sx: Float, val sy: Float, val spanX: Int, val spanY: Int
+    val sx: Float, val sy: Float, val spanX: Int, val spanY: Int,
+    val provider: AppWidgetProviderInfo? = null
 )
 
 /** Một ô icon: khung, ảnh, tên, chấm thông báo. */
@@ -201,6 +202,9 @@ class MainActivity : Activity() {
 
     private var pendingWidget = -1
     private var pendingPage = 0
+    private var pendingR = -1
+    private var pendingC = -1
+    private var widgetGalleryScrim: View? = null
 
     private var screenOffReceiver: BroadcastReceiver? = null
     private val restoreRunnable = Runnable { restoreTimeout() }
@@ -541,7 +545,7 @@ class MainActivity : Activity() {
 
     private fun bindApps() {
         badgeViews.clear()
-        if (appMap.isEmpty()) { bindDock(); filterDrawer(); return }
+        syncSys()
         buildFolders()
         for (p in pageGrids.indices) bindPage(p)
         homeHint?.visibility = if (model.load(0).isEmpty()) View.VISIBLE else View.GONE
@@ -570,6 +574,8 @@ class MainActivity : Activity() {
             val id = key.removePrefix("w:").toIntOrNull() ?: return null
             return widgetView(id, key)
         }
+        if (key == "sys:clock") return sysClockView()
+        if (key == "sys:search") return sysSearchView()
         val a = item(key) ?: return null
         val ic = iconCell(prefs.labels, Color.WHITE)
         ic.img.setImageDrawable(a.icon)
@@ -615,14 +621,18 @@ class MainActivity : Activity() {
         return f
     }
 
+    /** Số ô đế = số cột trên trang chính, để icon đế thẳng hàng với icon lưới. */
+    private fun dockCount() = prefs.cols
+
     /** Đế gồm các ô cố định; "-" là ô trống (icon khác không dồn lại khi kéo 1 icon ra). */
     private fun dockSlots(): MutableList<String> {
         val raw = (prefs.sp.getString("dock", "") ?: "").split("\n").filter { it.isNotEmpty() }.toMutableList()
         val l = ArrayList<String>()
-        for (k in raw) if (l.size < prefs.dockMax) l.add(k)
+        val n = dockCount()
+        for (k in raw) if (l.size < n) l.add(k)
         // nếu giảm số ô mà còn app bị tràn thì dồn vào ô trống
-        for (k in raw.drop(prefs.dockMax)) if (k != "-") { val e = l.indexOf("-"); if (e >= 0) l[e] = k }
-        while (l.size < prefs.dockMax) l.add("-")
+        for (k in raw.drop(n)) if (k != "-") { val e = l.indexOf("-"); if (e >= 0) l[e] = k }
+        while (l.size < n) l.add("-")
         return l
     }
 
@@ -1281,12 +1291,12 @@ class MainActivity : Activity() {
         dock.orientation = LinearLayout.HORIZONTAL
         dock.gravity = Gravity.CENTER_VERTICAL
         if (prefs.dockBg) dock.background = round(0x33FFFFFF, 28)
-        dock.setPadding(dp(6), dp(4), dp(6), dp(4))
+        dock.setPadding(0, dp(4), 0, dp(4))
         bottom.addView(dock, FrameLayout.LayoutParams(MATCH, WRAP))
         selectBar = buildSelectBar()
         bottom.addView(selectBar, FrameLayout.LayoutParams(MATCH, WRAP))
         mainCol.addView(bottom, LinearLayout.LayoutParams(MATCH, WRAP).apply {
-            leftMargin = dp(10); rightMargin = dp(10); bottomMargin = dp(6)
+            leftMargin = dp(6); rightMargin = dp(6); bottomMargin = dp(6)
         })
         root.addView(mainCol, FrameLayout.LayoutParams(MATCH, MATCH))
 
@@ -1371,34 +1381,6 @@ class MainActivity : Activity() {
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(dp(6), dp(10), dp(6), 0)
 
-        if (index == 0 && prefs.showClock) col.addView(buildClock(), LinearLayout.LayoutParams(MATCH, WRAP))
-
-        if (index == 0 && prefs.showSearch) {
-            val bar = LinearLayout(this)
-            bar.orientation = LinearLayout.HORIZONTAL
-            bar.gravity = Gravity.CENTER_VERTICAL
-            bar.background = round(0xE6FFFFFF.toInt(), 26)
-            bar.setPadding(dp(16), dp(11), dp(10), dp(11))
-            val sIc = ImageView(this)
-            sIc.setImageDrawable(LineIcon("search", 0xFF5F6368.toInt()))
-            bar.addView(sIc, LinearLayout.LayoutParams(dp(20), dp(20)))
-            val t = TextView(this)
-            t.text = "Tìm kiếm"
-            t.textSize = 15f
-            t.setTextColor(0xFF5F6368.toInt())
-            t.setPadding(dp(12), 0, 0, 0)
-            bar.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
-            val mic = ImageView(this)
-            mic.setImageDrawable(LineIcon("mic", 0xFF5F6368.toInt()))
-            mic.setPadding(dp(6), 0, dp(6), 0)
-            mic.setOnClickListener { voiceSearch() }
-            bar.addView(mic, LinearLayout.LayoutParams(dp(32), dp(22)))
-            bar.setOnClickListener { openDrawer(true) }
-            col.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP).apply {
-                topMargin = dp(12); leftMargin = dp(10); rightMargin = dp(10)
-            })
-        }
-
         val gridBox = FrameLayout(this)
         val grid = CellGrid(this, prefs.rows, prefs.cols)
         gridBox.addView(grid, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -1417,6 +1399,77 @@ class MainActivity : Activity() {
 
         g.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
         return g
+    }
+
+    // ---- Đồng hồ & thanh tìm kiếm dạng "widget" có thể kéo di chuyển như các ô khác
+
+    /** Đảm bảo có/không ô đồng hồ, ô tìm kiếm theo cài đặt (chỉ đổi khi bật/tắt, không tự thêm lại khi bị kéo bỏ). */
+    private fun syncSys() {
+        if (prefs.showClock != prefs.sysClockOn) {
+            if (prefs.showClock) { model.place("sys:clock", prefs.cols, 2, prefs.homePage.coerceIn(0, model.pageCount() - 1)); syncPages() }
+            else model.removeEverywhere(listOf("sys:clock"))
+            prefs.sysClockOn = prefs.showClock
+        }
+        if (prefs.showSearch != prefs.sysSearchOn) {
+            if (prefs.showSearch) { model.place("sys:search", prefs.cols, 1, prefs.homePage.coerceIn(0, model.pageCount() - 1)); syncPages() }
+            else model.removeEverywhere(listOf("sys:search"))
+            prefs.sysSearchOn = prefs.showSearch
+        }
+    }
+
+    private fun sysLong(key: String, v: View) {
+        markIconLongPress()
+        haptic(v)
+        if (overview) exitOverview()
+        if (!prefs.lockLayout) startDrag(listOf(key), v, false, false, null)
+        val acts = ArrayList<PopAction>()
+        if (!prefs.lockLayout) acts.add(PopAction("resize", "Kích thước") { resizeWidget(key) })
+        if (key == "sys:clock") acts.add(PopAction("clock", "Kiểu đồng hồ") {
+            prefs.clockStyle = if (prefs.clockStyle == 0) 1 else 0; bindApps()
+        })
+        acts.add(PopAction("eyeoff", "Ẩn") {
+            if (key == "sys:clock") { prefs.showClock = false; prefs.sysClockOn = false }
+            else { prefs.showSearch = false; prefs.sysSearchOn = false }
+            model.removeEverywhere(listOf(key)); bindApps()
+        })
+        showPopup(v, emptyList(), acts)
+    }
+
+    private fun sysClockView(): View {
+        val f = FrameLayout(this)
+        val box = buildClock()
+        box.isLongClickable = true
+        box.setOnLongClickListener { sysLong("sys:clock", box); true }
+        f.addView(box, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        return f
+    }
+
+    private fun sysSearchView(): View {
+        val f = FrameLayout(this)
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.background = round(0xE6FFFFFF.toInt(), 26)
+        bar.setPadding(dp(16), dp(11), dp(10), dp(11))
+        val sIc = ImageView(this)
+        sIc.setImageDrawable(LineIcon("search", 0xFF5F6368.toInt()))
+        bar.addView(sIc, LinearLayout.LayoutParams(dp(20), dp(20)))
+        val t = TextView(this)
+        t.text = "Tìm kiếm"
+        t.textSize = 15f
+        t.setTextColor(0xFF5F6368.toInt())
+        t.setPadding(dp(12), 0, 0, 0)
+        bar.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val mic = ImageView(this)
+        mic.setImageDrawable(LineIcon("mic", 0xFF5F6368.toInt()))
+        mic.setPadding(dp(6), 0, dp(6), 0)
+        mic.setOnClickListener { voiceSearch() }
+        bar.addView(mic, LinearLayout.LayoutParams(dp(32), dp(22)))
+        bar.setOnClickListener { openDrawer(true) }
+        bar.isLongClickable = true
+        bar.setOnLongClickListener { sysLong("sys:search", bar); true }
+        f.addView(bar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER_VERTICAL).apply { setMargins(dp(6), dp(4), dp(6), dp(4)) })
+        return f
     }
 
     /** Đồng hồ kiểu Microsoft Launcher: ngày ở trên, giờ và phút xếp 2 dòng. */
@@ -1625,7 +1678,7 @@ class MainActivity : Activity() {
             if (model.findPage(a.key) < 0 && !where.startsWith("folder:")) add("Thêm vào màn hình chính") { addToHome(a) }
             add("Thêm vào thư mục…") { addToFolder(a) }
             if (a.key in dockL) add("Bỏ khỏi đế") { dockRemove(listOf(a.key)); bindApps() }
-            else if (dockL.size < prefs.dockMax) add("Thêm vào đế") { dockAdd(a.key); bindApps() }
+            else if (dockL.size < dockCount()) add("Thêm vào đế") { dockAdd(a.key); bindApps() }
         }
         add("Ẩn ứng dụng") {
             prefs.hidden = prefs.hidden + a.key
@@ -2095,6 +2148,7 @@ class MainActivity : Activity() {
                     dragSource?.animate()?.alpha(0.15f)?.setDuration(120)?.start()
                     dismissPopup()
                     closeResize()
+                    if (info.provider != null) { widgetGalleryScrim?.let { closeOverlay(it) }; widgetGalleryScrim = null }
                     if (info.fromDrawer) closeDrawer(true)
                     if (info.fromFolder != null) closeFolder()
                     if (overview) exitOverview()
@@ -2120,6 +2174,7 @@ class MainActivity : Activity() {
                 pageGrids.forEach { it.highlight = null }
                 dock.alpha = 1f
                 dropBar.visibility = View.GONE
+                widgetGalleryScrim = null
                 if (dragMoved) {
                     dragMoved = false
                     if (selecting) exitSelect() else bindApps()
@@ -2153,7 +2208,7 @@ class MainActivity : Activity() {
     }
 
     private fun showDropBar(info: DragInfo) {
-        val single = info.keys.size == 1 && !info.keys[0].startsWith("f:") && !info.keys[0].startsWith("w:")
+        val single = info.keys.size == 1 && info.provider == null && !info.keys[0].startsWith("f:") && !info.keys[0].startsWith("w:") && !info.keys[0].startsWith("sys:")
         dropUninstall.visibility = if (single) View.VISIBLE else View.GONE
         dropBar.alpha = 0f
         dropBar.visibility = View.VISIBLE
@@ -2229,7 +2284,7 @@ class MainActivity : Activity() {
     private fun hover(info: DragInfo, x: Float, y: Float) {
         val g = currentGrid()
         pageGrids.forEach { if (it !== g) it.highlight = null }
-        val isApps = info.keys.all { !it.startsWith("w:") && !it.startsWith("f:") }
+        val isApps = info.keys.all { !it.startsWith("w:") && !it.startsWith("f:") && !it.startsWith("sys:") }
         if (isApps && overDock(x, y)) {
             g?.highlight = null
             dock.alpha = 0.6f
@@ -2242,11 +2297,12 @@ class MainActivity : Activity() {
         val l = model.load(page)
         val except = info.keys.toSet()
         val occ = model.occupant(l, r, c, except)
-        val isWidget = info.keys.size == 1 && info.keys[0].startsWith("w:")
+        val isBig = info.keys.size == 1 && (info.keys[0].startsWith("w:") || info.keys[0].startsWith("sys:") || info.provider != null)
+        val dragApp = info.keys.size == 1 && !info.keys[0].startsWith("w:") && !info.keys[0].startsWith("sys:") && info.provider == null
         g.highlightColor = when {
-            !isWidget && info.spanX == 1 && info.spanY == 1 && occ != null && !occ.key.startsWith("w:") -> 0x664CAF50
+            dragApp && info.spanX == 1 && info.spanY == 1 && occ != null && !occ.key.startsWith("w:") -> 0x664CAF50
             model.fits(l, r, c, info.spanX, info.spanY, except) -> 0x554F8CFF
-            isWidget && canPush(l, Cell(r, c, info.spanX, info.spanY, info.keys[0]), except) -> 0x554F8CFF
+            isBig && canPush(l, Cell(r, c, info.spanX, info.spanY, info.keys[0]), except) -> 0x554F8CFF
             info.keys.size > 1 -> 0x554F8CFF
             else -> 0x55FF4D4F
         }
@@ -2263,16 +2319,30 @@ class MainActivity : Activity() {
 
     private fun drop(info: DragInfo, x: Float, y: Float) {
         val keys = info.keys
+        // Kéo widget từ kho ra: đặt đúng ô thả rồi mới gắn
+        if (info.provider != null) {
+            val page = pager.currentItem - homeStart
+            if (page < 0) return
+            val g = pageGrids.getOrNull(page) ?: return
+            val (r, c) = targetCell(g, info, x, y)
+            pendingR = r; pendingC = c
+            bindWidget(info.provider, page)
+            return
+        }
         // Thả vào "Xóa" / "Gỡ cài đặt"
-        if (inView(dropUninstall, x, y) && keys.size == 1) {
+        if (inView(dropUninstall, x, y) && keys.size == 1 && !keys[0].startsWith("sys:")) {
             appMap[keys[0]]?.let { uninstall(it) }
             return
         }
         if (inView(dropRemove, x, y)) {
             if (info.fromDrawer) return
-            for (k in keys) if (k.startsWith("w:")) {
-                val wid = k.removePrefix("w:").toIntOrNull()
-                if (wid != null) { widgetViews.remove(wid); try { host.deleteAppWidgetId(wid) } catch (e: Exception) {} }
+            for (k in keys) {
+                if (k.startsWith("w:")) {
+                    val wid = k.removePrefix("w:").toIntOrNull()
+                    if (wid != null) { widgetViews.remove(wid); try { host.deleteAppWidgetId(wid) } catch (e: Exception) {} }
+                }
+                if (k == "sys:clock") { prefs.showClock = false; prefs.sysClockOn = false }
+                if (k == "sys:search") { prefs.showSearch = false; prefs.sysSearchOn = false }
             }
             detachSource(info)
             bindApps()
@@ -2285,7 +2355,7 @@ class MainActivity : Activity() {
         if (appKeys.size == keys.size && overDock(x, y)) {
             val slots = dockSlots()
             val (lx, _) = toLocal(dock, x, y)
-            val idx = ((lx / dock.width.coerceAtLeast(1)) * prefs.dockMax).toInt().coerceIn(0, prefs.dockMax - 1)
+            val idx = ((lx / dock.width.coerceAtLeast(1)) * dockCount()).toInt().coerceIn(0, dockCount() - 1)
             if (info.fromDock && keys.size == 1) {
                 // đổi chỗ trong đế
                 val cur = slots.indexOf(keys[0])
@@ -2294,7 +2364,7 @@ class MainActivity : Activity() {
             }
             // chọn ô trống gần chỗ thả nhất
             val free = slots.indices.filter { slots[it] == "-" || slots[it] in keys }.sortedBy { abs(it - idx) }
-            if (free.size < keys.size) { toast("Đế đã đầy (${prefs.dockMax} ô)"); return }
+            if (free.size < keys.size) { toast("Đế đã đầy (${dockCount()} ô)"); return }
             detachSource(info)
             val fresh = dockSlots()
             for (i in fresh.indices) if (fresh[i] in keys) fresh[i] = "-"
@@ -2312,8 +2382,8 @@ class MainActivity : Activity() {
         val l = model.load(page)
         val occ = model.occupant(l, r, c, except)
 
-        val isWidget = keys.size == 1 && keys[0].startsWith("w:")
-        if (isWidget) {
+        val isBig = keys.size == 1 && (keys[0].startsWith("w:") || keys[0].startsWith("sys:"))
+        if (isBig) {
             if (model.fits(l, r, c, info.spanX, info.spanY, except)) {
                 detachSource(info)
                 val fresh = model.load(page)
@@ -2323,7 +2393,7 @@ class MainActivity : Activity() {
             } else if (canPush(l, Cell(r, c, info.spanX, info.spanY, keys[0]), except)) {
                 detachSource(info)
                 placeWithPush(page, keys[0], r, c, info.spanX, info.spanY)
-            } else toast("Không thể đè lên widget khác")
+            } else toast("Không đủ chỗ ở đây")
             return
         }
 
@@ -2451,6 +2521,7 @@ class MainActivity : Activity() {
                 sz.setPadding(dp(2), dp(2), 0, 0)
                 card.addView(sz)
                 card.setOnClickListener { closeOverlay(scrim); bindWidget(info, page) }
+                card.setOnLongClickListener { startWidgetGalleryDrag(info, card, scrim); true }
                 row.addView(card, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = dp(10) })
                 loadWidgetPreview(info, img, pv)
             }
@@ -2462,6 +2533,26 @@ class MainActivity : Activity() {
         scrim.alpha = 0f
         scrim.translationY = dp(40).toFloat()
         scrim.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /** Nhấn giữ thẻ widget trong kho rồi kéo thẳng ra màn hình chính. */
+    private fun startWidgetGalleryDrag(info: AppWidgetProviderInfo, card: View, scrim: View) {
+        val span = spanFor(info)
+        val vl = IntArray(2); card.getLocationOnScreen(vl)
+        val rl = IntArray(2); root.getLocationOnScreen(rl)
+        val di = DragInfo(listOf("w:new"), false, false, null,
+            (vl[0] - rl[0] + card.width / 2).toFloat(), (vl[1] - rl[1] + card.height / 2).toFloat(),
+            span.first, span.second, info)
+        dragMoved = false
+        dragSource = null
+        widgetGalleryScrim = null
+        haptic(card)
+        try {
+            if (card.startDragAndDrop(ClipData.newPlainText("comfy", "w"), View.DragShadowBuilder(card), di, 0)) {
+                // đóng kho ngay để thấy màn hình chính mà thả; bóng widget đã được chụp lại
+                closeOverlay(scrim)
+            }
+        } catch (e: Exception) {}
     }
 
     /** Ảnh xem trước của widget: ảnh do app cung cấp, hoặc bản xem trước dựng sẵn (Android 12+), hoặc icon app. */
@@ -2534,8 +2625,23 @@ class MainActivity : Activity() {
         val info = try { awm.getAppWidgetInfo(id) } catch (e: Exception) { null }
         if (info == null) { cancelWidget(id); return }
         val span = spanFor(info)
-        val p = model.place("w:$id", span.first, span.second, pendingPage)
-        if (p < 0) { toast("Không còn chỗ trống cho widget"); cancelWidget(id); return }
+        val tr = pendingR; val tc = pendingC
+        pendingR = -1; pendingC = -1
+        val p: Int
+        if (tr >= 0) {
+            p = pendingPage
+            val l = model.load(p)
+            val key = "w:$id"
+            if (model.fits(l, tr, tc, span.first, span.second, emptySet())) {
+                l.add(Cell(tr, tc, span.first, span.second, key)); model.save(p, l)
+            } else if (!placeWithPush(p, key, tr, tc, span.first, span.second)) {
+                if (model.place(key, span.first, span.second, p) < 0) { toast("Không còn chỗ trống cho widget"); cancelWidget(id); return }
+            }
+        } else {
+            val pp = model.place("w:$id", span.first, span.second, pendingPage)
+            if (pp < 0) { toast("Không còn chỗ trống cho widget"); cancelWidget(id); return }
+            p = pp
+        }
         syncPages()
         bindApps()
         pager.setCurrentItem(homeStart + p, true)
@@ -2543,6 +2649,7 @@ class MainActivity : Activity() {
 
     private fun cancelWidget(id: Int) {
         pendingWidget = -1
+        pendingR = -1; pendingC = -1
         try { host.deleteAppWidgetId(id) } catch (e: Exception) {}
     }
 
@@ -3019,32 +3126,43 @@ class MainActivity : Activity() {
             panel.addView(hs, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) })
         }
 
+        // Kích thước nền thư mục tự co giãn theo số lượng app bên trong
+        val memberApps = prefs.list("fa_$id").mapNotNull { appMap[it] }
+        val count = memberApps.size.coerceAtLeast(1)
+        val screenW = resources.displayMetrics.widthPixels
+        val cellW = dp(prefs.iconSize) + dp(22)
+        val cellH = dp(prefs.iconSize) + dp(34)
+        val maxByW = ((screenW - dp(56)) / cellW).coerceAtLeast(2)
+        val maxCols = minOf(prefs.cols, 5, maxByW).coerceAtLeast(2)
+        val fcols = count.coerceIn(1, maxCols)
+        val rowsNeeded = Math.ceil(count.toDouble() / fcols).toInt().coerceAtLeast(1)
+        val shownRows = rowsNeeded.coerceAtMost(5)
         val rv = RecyclerView(this)
-        rv.layoutManager = GridLayoutManager(this, if (prefs.folderFull) 4 else 3)
+        rv.layoutManager = GridLayoutManager(this, fcols)
         rv.itemAnimator = null
         val ad = AppAdapter(this, true, fg, false) { a, v ->
             haptic(v)
             if (!prefs.lockLayout) startDrag(listOf(a.key), v, false, false, id)
             appMenu(a, v, "folder:$id")
         }
-        ad.items = prefs.list("fa_$id").mapNotNull { appMap[it] }
+        ad.items = memberApps
         rv.adapter = ad
-        panel.addView(rv, LinearLayout.LayoutParams(MATCH, if (prefs.folderFull) 0 else WRAP, if (prefs.folderFull) 1f else 0f))
-        if (ad.items.isEmpty()) {
+        if (memberApps.isEmpty()) {
             val e = TextView(this)
             e.text = "Thư mục trống — bấm ＋ để thêm ứng dụng"
             e.setTextColor(fg)
             e.alpha = 0.7f
             e.gravity = Gravity.CENTER
-            e.setPadding(0, dp(30), 0, dp(30))
-            panel.addView(e)
+            e.setPadding(0, dp(24), 0, dp(24))
+            panel.addView(e, LinearLayout.LayoutParams(MATCH, WRAP))
+        } else {
+            panel.addView(rv, LinearLayout.LayoutParams(fcols * cellW, shownRows * cellH, Gravity.CENTER_HORIZONTAL))
         }
+        panel.minimumWidth = dp(240)
 
-        val lp = if (prefs.folderFull)
-            FrameLayout.LayoutParams(MATCH, MATCH).apply {
-                setMargins(dp(14), insetTop + dp(40), dp(14), insetBottom + dp(60))
-            }
-        else FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER).apply { setMargins(dp(24), 0, dp(24), 0) }
+        val lp = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER).apply {
+            setMargins(dp(20), insetTop + dp(8), dp(20), insetBottom + dp(8))
+        }
         scrim.addView(panel, lp)
         overlay.addView(scrim, FrameLayout.LayoutParams(MATCH, MATCH))
         overlay.visibility = View.VISIBLE
