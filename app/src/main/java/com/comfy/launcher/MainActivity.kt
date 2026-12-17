@@ -3156,7 +3156,7 @@ class MainActivity : Activity() {
             e.setPadding(0, dp(24), 0, dp(24))
             panel.addView(e, LinearLayout.LayoutParams(MATCH, WRAP))
         } else {
-            panel.addView(rv, LinearLayout.LayoutParams(fcols * cellW, shownRows * cellH, Gravity.CENTER_HORIZONTAL))
+            panel.addView(rv, LinearLayout.LayoutParams(fcols * cellW, shownRows * cellH).apply { gravity = Gravity.CENTER_HORIZONTAL })
         }
         panel.minimumWidth = dp(240)
 
