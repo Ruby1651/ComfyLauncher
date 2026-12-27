@@ -1291,8 +1291,7 @@ class MainActivity : Activity() {
         if (title != null) {
             val t = TextView(this)
             val artist = mc?.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            t.text = title + (if (!artist.isNullOrBlank()) "
-$artist" else "")
+            t.text = title + (if (!artist.isNullOrBlank()) "\n" + artist else "")
             t.setTextColor(Color.WHITE)
             t.textSize = 15f
             t.maxLines = 2
