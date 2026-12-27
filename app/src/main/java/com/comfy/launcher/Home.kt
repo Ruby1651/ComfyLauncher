@@ -117,6 +117,33 @@ class HomeModel(private val prefs: Prefs) {
         return np
     }
 
+    /**
+     * Chèn một mục 1×1 [key] vào vị trí đọc (r,c) trên trang [page], dồn các mục 1×1 khác
+     * (app, thư mục) quanh các widget cố định. Trả về false nếu trang không đủ chỗ.
+     */
+    fun reflowInsert(page: Int, key: String, r: Int, c: Int): Boolean {
+        val l = load(page)
+        val widgets = l.filter { it.key.startsWith("w:") }
+        fun coveredByWidget(rr: Int, cc: Int) = widgets.any { it.covers(rr, cc) }
+        val slots = ArrayList<Pair<Int, Int>>()
+        for (rr in 0 until rows) for (cc in 0 until cols) if (!coveredByWidget(rr, cc)) slots.add(rr to cc)
+        val items = l.filter { !it.key.startsWith("w:") && it.key != key }
+            .sortedWith(compareBy({ it.r }, { it.c }))
+            .map { it.key }.toMutableList()
+        if (items.size + 1 > slots.size) return false
+        var idx = slots.indexOfFirst { it.first == r && it.second == c }
+        if (idx < 0) idx = items.size
+        idx = idx.coerceIn(0, items.size)
+        items.add(idx, key)
+        val out = ArrayList<Cell>(widgets)
+        for (i in items.indices) {
+            val (rr, cc) = slots[i]
+            out.add(Cell(rr, cc, 1, 1, items[i]))
+        }
+        save(page, out)
+        return true
+    }
+
     /** Đổi thứ tự trang: order[i] = trang cũ sẽ nằm ở vị trí i. */
     fun reorder(order: List<Int>) {
         val pages = order.map { load(it) }

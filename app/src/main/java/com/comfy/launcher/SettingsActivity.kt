@@ -144,7 +144,7 @@ class SettingsActivity : Activity() {
         icon.setImageDrawable(applicationInfo.loadIcon(packageManager))
         head.addView(icon, LinearLayout.LayoutParams(dp(52), dp(52)))
         val name = TextView(this)
-        name.text = "COMFY Launcher\nPhiên bản V13"
+        name.text = "COMFY Launcher\nPhiên bản V14"
         name.textSize = 16f
         name.setTextColor(Color.WHITE)
         name.setPadding(dp(14), 0, 0, 0)
@@ -168,8 +168,8 @@ class SettingsActivity : Activity() {
         item("swipe", 0, "Cử chỉ", "Vuốt, nhấn đúp, hai ngón, chụm, tắt màn hình") { open("gestures") }
         item("bell", 0, "Chấm thông báo", "Hiện chấm trên biểu tượng có thông báo") { open("feed") }
         item("backup", 0, "Sao lưu và khôi phục", "Lưu bố cục ra file hoặc khôi phục lại") { open("backup") }
-        item("info", 0, "Giới thiệu", "COMFY Launcher V13") {
-            AlertDialog.Builder(this).setTitle("COMFY Launcher V13")
+        item("info", 0, "Giới thiệu", "COMFY Launcher V14") {
+            AlertDialog.Builder(this).setTitle("COMFY Launcher V14")
                 .setMessage("Launcher do bạn tự làm, lấy cảm hứng từ Microsoft Launcher và Nova Launcher.\n\nMã nguồn: github.com/Ruby1651/ComfyLauncher")
                 .setPositiveButton("OK", null).show()
         }
@@ -417,7 +417,7 @@ class SettingsActivity : Activity() {
                 startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/json")
-                    .putExtra(Intent.EXTRA_TITLE, "COMFY-backup-V13.json"), REQ_EXPORT)
+                    .putExtra(Intent.EXTRA_TITLE, "COMFY-backup-V14.json"), REQ_EXPORT)
             } catch (e: Exception) { toast("Máy không hỗ trợ") }
         }
         item("restore", 0, "Khôi phục", "Chọn file sao lưu để khôi phục bố cục") {

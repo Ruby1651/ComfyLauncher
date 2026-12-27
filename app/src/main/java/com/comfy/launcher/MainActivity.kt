@@ -199,6 +199,19 @@ class MainActivity : Activity() {
     private var dragSource: View? = null
     private var flipDir = 0
     private val flipRunnable = Runnable { flipPage() }
+    private var folderArmed = false
+    private var folderHoverKey: String? = null
+    private val folderArmRunnable = Runnable {
+        folderArmed = true
+        haptic()
+        val g = currentGrid()
+        if (g != null && g.highlight != null) { g.highlightColor = 0x664CAF50; g.invalidate() }
+    }
+    private fun clearFolderArm() {
+        folderHoverKey = null
+        folderArmed = false
+        main.removeCallbacks(folderArmRunnable)
+    }
 
     private var pendingWidget = -1
     private var pendingPage = 0
@@ -2158,6 +2171,7 @@ class MainActivity : Activity() {
                 if (dragMoved) {
                     if (hoverDropBar(e.x, e.y)) {
                         pageGrids.forEach { it.highlight = null }
+                        clearFolderArm()
                     } else {
                         edgeCheck(e.x)
                         hover(info, e.x, e.y)
@@ -2175,6 +2189,7 @@ class MainActivity : Activity() {
                 dock.alpha = 1f
                 dropBar.visibility = View.GONE
                 widgetGalleryScrim = null
+                clearFolderArm()
                 if (dragMoved) {
                     dragMoved = false
                     if (selecting) exitSelect() else bindApps()
@@ -2298,11 +2313,23 @@ class MainActivity : Activity() {
         val except = info.keys.toSet()
         val occ = model.occupant(l, r, c, except)
         val isBig = info.keys.size == 1 && (info.keys[0].startsWith("w:") || info.keys[0].startsWith("sys:") || info.provider != null)
-        val dragApp = info.keys.size == 1 && !info.keys[0].startsWith("w:") && !info.keys[0].startsWith("sys:") && info.provider == null
+        val dragPureApp = info.keys.size == 1 && info.provider == null &&
+            !info.keys[0].startsWith("w:") && !info.keys[0].startsWith("sys:") && !info.keys[0].startsWith("f:")
+        // Chỉ gom thư mục khi GIỮ icon đứng yên một lúc (dwell) — tránh vừa kéo qua đã thành thư mục
+        val canFold = dragPureApp && info.spanX == 1 && info.spanY == 1 && occ != null && !occ.key.startsWith("w:")
+        if (canFold) {
+            if (folderHoverKey != occ!!.key) {
+                folderHoverKey = occ.key
+                folderArmed = false
+                main.removeCallbacks(folderArmRunnable)
+                main.postDelayed(folderArmRunnable, 460)
+            }
+        } else clearFolderArm()
         g.highlightColor = when {
-            dragApp && info.spanX == 1 && info.spanY == 1 && occ != null && !occ.key.startsWith("w:") -> 0x664CAF50
+            canFold && folderArmed -> 0x664CAF50
             model.fits(l, r, c, info.spanX, info.spanY, except) -> 0x554F8CFF
             isBig && canPush(l, Cell(r, c, info.spanX, info.spanY, info.keys[0]), except) -> 0x554F8CFF
+            canFold -> 0x554F8CFF
             info.keys.size > 1 -> 0x554F8CFF
             else -> 0x55FF4D4F
         }
@@ -2397,32 +2424,48 @@ class MainActivity : Activity() {
             return
         }
 
-        // Thả chồng lên một icon → gom thành thư mục
-        if (occ != null && !occ.key.startsWith("w:") && info.spanX == 1 && info.spanY == 1) {
-            if (appKeys.isEmpty()) { toast("Không thể bỏ thư mục vào thư mục"); return }
-            if (occ.key.startsWith("f:")) {
-                val id = occ.key.removePrefix("f:")
-                if (info.fromFolder == id) return
-                detachSource(info)
-                addKeysToFolder(id, appKeys)
-                toast("Đã thêm vào ${prefs.folderName(id)}")
-            } else {
-                detachSource(info)
-                createFolder(listOf(occ.key) + appKeys, occ.key)
+        // 1×1 thả lên ô đang có mục khác
+        if (occ != null && !occ.key.startsWith("w:") && info.spanX == 1 && info.spanY == 1 && keys.size == 1) {
+            val draggedIsApp = appKeys.isNotEmpty()
+            // Chỉ gom thư mục khi người dùng cố ý GIỮ icon (ô đã sáng xanh lá)
+            if (draggedIsApp && folderArmed && folderHoverKey == occ.key) {
+                if (occ.key.startsWith("f:")) {
+                    val id = occ.key.removePrefix("f:")
+                    if (info.fromFolder == id) return
+                    detachSource(info)
+                    addKeysToFolder(id, appKeys)
+                    toast("Đã thêm vào ${prefs.folderName(id)}")
+                } else {
+                    detachSource(info)
+                    createFolder(listOf(occ.key) + appKeys, occ.key)
+                }
+                return
             }
+            // Ngược lại: chỉ DI CHUYỂN, dồn các icon khác nhường chỗ (không tự tạo thư mục)
+            moveWithReflow(info, page, keys.first(), r, c)
             return
         }
 
         if (keys.size > 1) { placeGroup(keys, page, r, c, info); return }
 
         if (!model.fits(l, r, c, info.spanX, info.spanY, except)) {
-            toast("Ô này đã có mục khác")
+            moveWithReflow(info, page, keys.first(), r, c)
             return
         }
         detachSource(info)
         val fresh = model.load(page)
         fresh.add(Cell(r, c, info.spanX, info.spanY, keys.first()))
         model.save(page, fresh)
+        bindApps()
+    }
+
+    /** Di chuyển một mục 1×1 tới ô (r,c) rồi dồn các icon khác nhường chỗ; hết chỗ thì tìm ô trống/trang khác. */
+    private fun moveWithReflow(info: DragInfo, page: Int, key: String, r: Int, c: Int) {
+        detachSource(info)
+        if (!model.reflowInsert(page, key, r, c)) {
+            if (model.place(key, 1, 1, page) < 0) toast("Trang đã đầy")
+            syncPages()
+        }
         bindApps()
     }
 

@@ -1,6 +1,9 @@
-# COMFY Launcher — V13
+# COMFY Launcher — V14
 
 Launcher Android lấy cảm hứng từ Microsoft Launcher.
+
+## Mới trong V14
+- Sửa lỗi kéo app xuống vài dòng là tự thành thư mục. Giờ kéo thả bình thường thì app di chuyển và dồn các icon khác nhường chỗ (như Nova); chỉ gom thư mục khi GIỮ icon đứng yên một lúc tới khi ô sáng xanh lá.
 
 ## Mới trong V13
 - Icon ở đế thẳng hàng với icon trên lưới (số ô đế = số cột).
@@ -97,7 +100,7 @@ Launcher Android lấy cảm hứng từ Microsoft Launcher.
 1. Tạo repo mới trên GitHub, ví dụ `ComfyLauncher`.
 2. Tải toàn bộ nội dung thư mục này lên repo (giữ nguyên thư mục `.github`).
 3. Vào tab **Actions** → đợi "Build COMFY Launcher APK" chạy xong (dấu ✅).
-4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V13` → giải nén ra file APK → cài lên điện thoại.
+4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V14` → giải nén ra file APK → cài lên điện thoại.
 
 ## Sau khi cài
 1. Mở app **COMFY Launcher** (biểu tượng chú lừa) → bấm "Đặt COMFY làm launcher mặc định" → chọn COMFY Launcher.
