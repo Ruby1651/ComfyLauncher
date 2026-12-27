@@ -12,6 +12,8 @@ import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ComponentName
 import android.app.ActivityManager
+import android.app.AlarmManager
+import java.text.SimpleDateFormat
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.MediaMetadata
@@ -1212,12 +1214,28 @@ class MainActivity : Activity() {
     private fun mediaTitle(mc: MediaController?): String? =
         mc?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
 
-    private fun batteryPct(): Int = try {
+    private fun batteryInfo(): Pair<Int, Boolean> = try {
         val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val lvl = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scl = i?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-        if (lvl >= 0 && scl > 0) lvl * 100 / scl else -1
-    } catch (e: Exception) { -1 }
+        val st = i?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
+        (if (lvl >= 0 && scl > 0) lvl * 100 / scl else -1) to charging
+    } catch (e: Exception) { -1 to false }
+    private fun batteryPct(): Int = batteryInfo().first
+
+    /** Báo thức kế tiếp người dùng đặt (không cần quyền). Trả "" nếu không có. */
+    private fun nextAlarmText(): String = try {
+        val next = getSystemService(AlarmManager::class.java)?.nextAlarmClock
+        if (next == null) "" else {
+            val t = next.triggerTime
+            val now = java.util.Calendar.getInstance()
+            val then = java.util.Calendar.getInstance().apply { timeInMillis = t }
+            val same = now.get(java.util.Calendar.DAY_OF_YEAR) == then.get(java.util.Calendar.DAY_OF_YEAR) &&
+                now.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR)
+            SimpleDateFormat(if (same) "HH:mm" else "EEE HH:mm", Locale.getDefault()).format(t)
+        }
+    } catch (e: Exception) { "" }
 
     private fun freeRam(): String = try {
         val am = getSystemService(ActivityManager::class.java)
@@ -1252,10 +1270,12 @@ class MainActivity : Activity() {
             pillMedia?.visibility = View.GONE
             pillClock?.visibility = View.VISIBLE
             pillBatt?.visibility = View.VISIBLE
-            val b = batteryPct()
-            pillBatt?.text = if (b >= 0) "·  $b%" else ""
+            val (b, charging) = batteryInfo()
+            pillBatt?.text = (if (b >= 0) "·  $b%" else "") + (if (charging) " ⚡" else "")
+            pillBatt?.setTextColor(if (b in 0..14 && !charging) 0xFFFFB300.toInt() else 0xCCFFFFFF.toInt())
         }
         if (pillPanel?.visibility == View.VISIBLE) fillPillPanel()
+        try { IslandWidget.refresh(this) } catch (e: Exception) {}
     }
 
     private fun pillChip(label: String, click: () -> Unit): TextView {
@@ -1322,7 +1342,16 @@ class MainActivity : Activity() {
         stat.text = (if (b >= 0) "Pin $b%     " else "") + "RAM trống ${freeRam()}"
         stat.setTextColor(0xCCFFFFFF.toInt())
         stat.textSize = 13f
-        body.addView(stat, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        body.addView(stat, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) })
+
+        val al = nextAlarmText()
+        if (al.isNotEmpty()) {
+            val av = TextView(this)
+            av.text = "⏰  Báo thức: $al"
+            av.setTextColor(0xCC4F8CFF.toInt())
+            av.textSize = 13f
+            body.addView(av, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        }
 
         // Công tắc nhanh
         val chips = LinearLayout(this)
