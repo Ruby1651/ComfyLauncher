@@ -1,6 +1,9 @@
-# COMFY Launcher — V14
+# COMFY Launcher — V15
 
 Launcher Android lấy cảm hứng từ Microsoft Launcher.
+
+## Mới trong V15
+- Thêm "Pill" (Dynamic Island) kiểu repo smooth: viên thuốc nổi ở đầu màn hình hiện giờ·pin hoặc nhạc đang phát; chạm để mở bảng điều khiển nhạc (trước/phát/sau), xem pin·RAM, công tắc nhanh (đèn pin, Wi‑Fi, Bluetooth, cài đặt nhanh), và ghi chú nhanh. Bật/tắt trong Cài đặt → Màn hình chính.
 
 ## Mới trong V14
 - Sửa lỗi kéo app xuống vài dòng là tự thành thư mục. Giờ kéo thả bình thường thì app di chuyển và dồn các icon khác nhường chỗ (như Nova); chỉ gom thư mục khi GIỮ icon đứng yên một lúc tới khi ô sáng xanh lá.
@@ -100,7 +103,7 @@ Launcher Android lấy cảm hứng từ Microsoft Launcher.
 1. Tạo repo mới trên GitHub, ví dụ `ComfyLauncher`.
 2. Tải toàn bộ nội dung thư mục này lên repo (giữ nguyên thư mục `.github`).
 3. Vào tab **Actions** → đợi "Build COMFY Launcher APK" chạy xong (dấu ✅).
-4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V14` → giải nén ra file APK → cài lên điện thoại.
+4. Bấm vào lần chạy đó → mục **Artifacts** → tải `COMFY-Launcher-V15` → giải nén ra file APK → cài lên điện thoại.
 
 ## Sau khi cài
 1. Mở app **COMFY Launcher** (biểu tượng chú lừa) → bấm "Đặt COMFY làm launcher mặc định" → chọn COMFY Launcher.

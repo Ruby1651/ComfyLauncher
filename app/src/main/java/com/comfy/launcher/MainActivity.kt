@@ -11,6 +11,14 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ComponentName
+import android.app.ActivityManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.BatteryManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -219,6 +227,15 @@ class MainActivity : Activity() {
     private var pendingC = -1
     private var widgetGalleryScrim: View? = null
 
+    // Pill (Dynamic Island) — lấy ý tưởng từ repo "smooth"
+    private var pill: LinearLayout? = null
+    private var pillClock: TextClock? = null
+    private var pillBatt: TextView? = null
+    private var pillMedia: TextView? = null
+    private var pillPanel: LinearLayout? = null
+    private var pillPanelBody: LinearLayout? = null
+    private var torchOn = false
+
     private var screenOffReceiver: BroadcastReceiver? = null
     private val restoreRunnable = Runnable { restoreTimeout() }
 
@@ -243,7 +260,7 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         buildUi(prefs.homePage)
         try { la.registerCallback(pkgCallback) } catch (e: Exception) {}
-        NotifService.onChange = { refreshBadges() }
+        NotifService.onChange = { refreshBadges(); updatePill() }
         reload()
     }
 
@@ -267,6 +284,7 @@ class MainActivity : Activity() {
             buildUi(currentPage())
             if (iconsVer != iconKey()) reload() else bindApps()
         } else refreshBadges()
+        updatePill()
     }
 
     override fun onDestroy() {
@@ -1028,6 +1046,7 @@ class MainActivity : Activity() {
 
     private fun openDrawer(focus: Boolean) {
         if (drawer.visibility == View.VISIBLE && drawer.translationY == 0f) return
+        showPill(false)
         prepareDrawer()
         drawer.visibility = View.VISIBLE
         drawer.alpha = 0f
@@ -1048,9 +1067,9 @@ class MainActivity : Activity() {
         search.clearFocus()
         bubble.visibility = View.GONE
         mainCol.alpha = 1f
-        if (!animate) { drawer.visibility = View.INVISIBLE; return }
+        if (!animate) { drawer.visibility = View.INVISIBLE; showPill(true); return }
         drawer.animate().translationY(root.height * 0.3f).alpha(0f).setDuration(180).withLayer()
-            .withEndAction { drawer.visibility = View.INVISIBLE }.start()
+            .withEndAction { drawer.visibility = View.INVISIBLE; showPill(true) }.start()
     }
 
     // ================================================================ mở app & hành động
@@ -1118,6 +1137,225 @@ class MainActivity : Activity() {
             val sb = getSystemService("statusbar")
             Class.forName("android.app.StatusBarManager").getMethod(method).invoke(sb)
         } catch (e: Exception) {}
+    }
+
+    // ================================================================ Pill (Dynamic Island)
+
+    private fun buildPill(): LinearLayout {
+        val cap = LinearLayout(this)
+        cap.orientation = LinearLayout.HORIZONTAL
+        cap.gravity = Gravity.CENTER_VERTICAL
+        cap.background = round(0xE6111419.toInt(), 24)
+        cap.setPadding(dp(16), dp(7), dp(16), dp(7))
+        val clock = TextClock(this)
+        clock.format24Hour = "HH:mm"
+        clock.format12Hour = "h:mm"
+        clock.textSize = 14f
+        clock.setTextColor(Color.WHITE)
+        cap.addView(clock)
+        val batt = TextView(this)
+        batt.textSize = 14f
+        batt.setTextColor(0xCCFFFFFF.toInt())
+        batt.setPadding(dp(8), 0, 0, 0)
+        cap.addView(batt)
+        val media = TextView(this)
+        media.textSize = 14f
+        media.setTextColor(Color.WHITE)
+        media.maxLines = 1
+        media.ellipsize = android.text.TextUtils.TruncateAt.END
+        media.maxWidth = dp(220)
+        media.visibility = View.GONE
+        cap.addView(media)
+        cap.setOnClickListener { togglePill() }
+        pill = cap; pillClock = clock; pillBatt = batt; pillMedia = media
+        return cap
+    }
+
+    private fun buildPillPanel(): LinearLayout {
+        val panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
+        panel.background = round(0xF2141820.toInt(), 24)
+        panel.setPadding(dp(14), dp(14), dp(14), dp(14))
+        panel.elevation = dp(12).toFloat()
+        panel.visibility = View.GONE
+        panel.isClickable = true
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        panel.addView(body, LinearLayout.LayoutParams(dp(300), WRAP))
+        pillPanel = panel; pillPanelBody = body
+        return panel
+    }
+
+    private fun togglePill() {
+        val panel = pillPanel ?: return
+        if (panel.visibility == View.VISIBLE) { panel.visibility = View.GONE; return }
+        fillPillPanel()
+        panel.visibility = View.VISIBLE
+        panel.alpha = 0f; panel.scaleX = 0.9f; panel.scaleY = 0.9f
+        panel.pivotY = 0f
+        panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180)
+            .setInterpolator(OvershootInterpolator(1.1f)).start()
+    }
+
+    private fun showPill(show: Boolean) {
+        pill?.visibility = if (show && prefs.pill) View.VISIBLE else View.GONE
+        if (!show) pillPanel?.visibility = View.GONE
+    }
+
+    /** Lấy phiên phát nhạc đang hoạt động (dùng quyền đọc thông báo đã có sẵn). */
+    private fun activeMedia(): MediaController? = try {
+        val msm = getSystemService(MediaSessionManager::class.java)
+        val list = msm.getActiveSessions(ComponentName(this, NotifService::class.java))
+        list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list.firstOrNull()
+    } catch (e: Exception) { null }
+
+    private fun mediaTitle(mc: MediaController?): String? =
+        mc?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+
+    private fun batteryPct(): Int = try {
+        val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val lvl = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scl = i?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        if (lvl >= 0 && scl > 0) lvl * 100 / scl else -1
+    } catch (e: Exception) { -1 }
+
+    private fun freeRam(): String = try {
+        val am = getSystemService(ActivityManager::class.java)
+        val mi = ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
+        String.format(Locale.US, "%.1f GB", mi.availMem / 1.0e9)
+    } catch (e: Exception) { "—" }
+
+    private fun toggleTorch() {
+        try {
+            val cm = getSystemService(CameraManager::class.java)
+            val id = cm.cameraIdList.firstOrNull {
+                cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: run { toast("Máy không có đèn flash"); return }
+            torchOn = !torchOn
+            cm.setTorchMode(id, torchOn)
+        } catch (e: Exception) { torchOn = false; toast("Không bật được đèn pin") }
+    }
+
+    private fun updatePill() {
+        val cap = pill ?: return
+        if (!prefs.pill) { cap.visibility = View.GONE; return }
+        val mc = activeMedia()
+        val title = mediaTitle(mc)
+        if (title != null) {
+            pillClock?.visibility = View.GONE
+            pillBatt?.visibility = View.GONE
+            pillMedia?.visibility = View.VISIBLE
+            val artist = mc?.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            val playing = mc?.playbackState?.state == PlaybackState.STATE_PLAYING
+            pillMedia?.text = (if (playing) "♪ " else "॥ ") + title + (if (!artist.isNullOrBlank()) "  ·  $artist" else "")
+        } else {
+            pillMedia?.visibility = View.GONE
+            pillClock?.visibility = View.VISIBLE
+            pillBatt?.visibility = View.VISIBLE
+            val b = batteryPct()
+            pillBatt?.text = if (b >= 0) "·  $b%" else ""
+        }
+        if (pillPanel?.visibility == View.VISIBLE) fillPillPanel()
+    }
+
+    private fun pillChip(label: String, click: () -> Unit): TextView {
+        val t = TextView(this)
+        t.text = label
+        t.textSize = 13f
+        t.gravity = Gravity.CENTER
+        t.setTextColor(Color.WHITE)
+        t.background = round(0x22FFFFFF, 16)
+        t.setPadding(dp(10), dp(10), dp(10), dp(10))
+        t.setOnClickListener { click() }
+        return t
+    }
+
+    private fun mediaBtn(glyph: String, click: () -> Unit): TextView {
+        val t = TextView(this)
+        t.text = glyph
+        t.textSize = 20f
+        t.gravity = Gravity.CENTER
+        t.setTextColor(Color.WHITE)
+        t.setPadding(dp(14), dp(6), dp(14), dp(6))
+        t.setOnClickListener { click() }
+        return t
+    }
+
+    private fun fillPillPanel() {
+        val body = pillPanelBody ?: return
+        body.removeAllViews()
+        val mc = activeMedia()
+        val title = mediaTitle(mc)
+
+        // Nhạc đang phát
+        if (title != null) {
+            val t = TextView(this)
+            val artist = mc?.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            t.text = title + (if (!artist.isNullOrBlank()) "
+$artist" else "")
+            t.setTextColor(Color.WHITE)
+            t.textSize = 15f
+            t.maxLines = 2
+            t.ellipsize = android.text.TextUtils.TruncateAt.END
+            body.addView(t, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) })
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER
+            val playing = mc?.playbackState?.state == PlaybackState.STATE_PLAYING
+            row.addView(mediaBtn("⏮") { mc?.transportControls?.skipToPrevious(); main.postDelayed({ updatePill() }, 300) })
+            row.addView(mediaBtn(if (playing) "⏸" else "▶") {
+                if (playing) mc?.transportControls?.pause() else mc?.transportControls?.play()
+                main.postDelayed({ updatePill() }, 300)
+            })
+            row.addView(mediaBtn("⏭") { mc?.transportControls?.skipToNext(); main.postDelayed({ updatePill() }, 300) })
+            body.addView(row, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        } else {
+            val t = TextView(this)
+            t.text = "Không có nhạc đang phát"
+            t.setTextColor(0x99FFFFFF.toInt())
+            t.textSize = 13f
+            body.addView(t, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        }
+
+        // Pin + RAM
+        val stat = TextView(this)
+        val b = batteryPct()
+        stat.text = (if (b >= 0) "Pin $b%     " else "") + "RAM trống ${freeRam()}"
+        stat.setTextColor(0xCCFFFFFF.toInt())
+        stat.textSize = 13f
+        body.addView(stat, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+
+        // Công tắc nhanh
+        val chips = LinearLayout(this)
+        chips.orientation = LinearLayout.HORIZONTAL
+        val lp = { LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(3); rightMargin = dp(3) } }
+        chips.addView(pillChip(if (torchOn) "Tắt đèn" else "Đèn pin") { toggleTorch(); fillPillPanel() }, lp())
+        chips.addView(pillChip("Wi‑Fi") { openSettingsAction(android.provider.Settings.ACTION_WIFI_SETTINGS) }, lp())
+        chips.addView(pillChip("Bluetooth") { openSettingsAction(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS) }, lp())
+        chips.addView(pillChip("Nhanh") { expandPanel("expandSettingsPanel") }, lp())
+        body.addView(chips, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+
+        // Ghi chú nhanh
+        val note = EditText(this)
+        note.setText(prefs.pillNote)
+        note.hint = "Ghi chú nhanh…"
+        note.setTextColor(Color.WHITE)
+        note.setHintTextColor(0x80FFFFFF.toInt())
+        note.textSize = 14f
+        note.background = round(0x14FFFFFF, 12)
+        note.setPadding(dp(10), dp(8), dp(10), dp(8))
+        note.minLines = 2
+        note.gravity = Gravity.TOP or Gravity.START
+        note.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, bb: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, bb: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { prefs.pillNote = s?.toString() ?: "" }
+        })
+        body.addView(note, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    private fun openSettingsAction(action: String) {
+        try { startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) {}
     }
 
     private fun hiddenAppsDialog() {
@@ -1313,6 +1551,13 @@ class MainActivity : Activity() {
         })
         root.addView(mainCol, FrameLayout.LayoutParams(MATCH, MATCH))
 
+        if (prefs.pill) {
+            val pv = buildPill()
+            root.addView(pv, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            val pp = buildPillPanel()
+            root.addView(pp, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        }
+
         overviewTop = buildOverviewTop()
         root.addView(overviewTop, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
         overviewBottom = buildOverviewBottom()
@@ -1350,6 +1595,8 @@ class MainActivity : Activity() {
             drawer.setPadding(0, insetTop, 0, insetBottom)
             overviewTop.setPadding(dp(16), insetTop + dp(10), dp(16), dp(10))
             dropBar.setPadding(0, insetTop + dp(8), 0, 0)
+            (pill?.layoutParams as? FrameLayout.LayoutParams)?.let { it.topMargin = insetTop + dp(4); pill?.requestLayout() }
+            (pillPanel?.layoutParams as? FrameLayout.LayoutParams)?.let { it.topMargin = insetTop + dp(50); pillPanel?.requestLayout() }
             overviewBottom.setPadding(dp(8), dp(10), dp(8), insetBottom + dp(14))
             (pageStrip.layoutParams as? FrameLayout.LayoutParams)?.let {
                 it.bottomMargin = insetBottom + dp(112)
@@ -1361,6 +1608,7 @@ class MainActivity : Activity() {
         root.requestApplyInsets()
         pager.setCurrentItem(homeStart + startPage.coerceIn(0, model.pageCount() - 1), false)
         selectBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        updatePill()
     }
 
     private fun buildHomePage(index: Int): View {
@@ -1840,6 +2088,7 @@ class MainActivity : Activity() {
     private fun enterOverview() {
         if (overview || drawer.visibility == View.VISIBLE) return
         overview = true
+        showPill(false)
         if (selecting) exitSelect()
         if (pager.currentItem < homeStart) pager.setCurrentItem(homeStart, false)
         pagerBox.foreground = GradientDrawable().apply {
@@ -1865,6 +2114,7 @@ class MainActivity : Activity() {
     private fun exitOverview() {
         if (!overview) return
         overview = false
+        showPill(true)
         pagerBox.foreground = null
         pagerBox.animate().scaleX(1f).scaleY(1f).setDuration(200)
             .setInterpolator(DecelerateInterpolator()).start()

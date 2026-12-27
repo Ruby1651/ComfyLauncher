@@ -59,6 +59,7 @@ class Prefs(ctx: Context) {
     var autoGrouped by BoolP("autoGrouped6", false)
     var autoAddNew by BoolP("autoAddNew", true)
     var instantDark by BoolP("instantDark", true)
+    var pill by BoolP("pill", true)
     var sysClockOn by BoolP("sysClockOn", false)
     var sysSearchOn by BoolP("sysSearchOn", false)
 
@@ -73,6 +74,10 @@ class Prefs(ctx: Context) {
     var iconPack: String
         get() = sp.getString("iconPack", "") ?: ""
         set(v) { sp.edit().putString("iconPack", v).apply() }
+
+    var pillNote: String
+        get() = sp.getString("pillNote", "") ?: ""
+        set(v) { sp.edit().putString("pillNote", v).apply() }
 
     var notes: String
         get() = sp.getString("notes", "") ?: ""
